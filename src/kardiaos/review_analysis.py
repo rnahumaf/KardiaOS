@@ -6,10 +6,10 @@ from .processing import profile_info,model_values,scope,empirical
 from .orientation import evidence_state,normal_signs
 from .measurements import empty
 from .global_median import analyze as analyze_medians, VERSION
-from .review_window import select_window
+from .review_window import select_window, trace_window
 from .review_signal import PIPELINE_VERSION
 from .hypotheses import merge_hypotheses,visible_hypotheses
-from .rule_analysis import classify
+from .rule_analysis import classify, inconclusive
 from . import __version__
 
 def json_value(value):
@@ -28,32 +28,36 @@ def analyze_review(recording,emit,cancelled,infer,qt_infer=None,offset=0.,durati
     result=dict(status='running',mode='normal',version=__version__,run_id=uuid.uuid4().hex,source_key=key,scope=request,
         evidence=evidence_state(r),operational_profile=profile_info(r),clinical_validation=False,
         measurements=empty('Análise em preparação.'),scenarios=[],unavailable=[],representative={},hypotheses=[],
-        qtc_label='QTc: erro na estimativa',selected_lead=None,report_window=None,
+        qtc_label='QTc: erro na estimativa',selected_lead=None,report_window=None,analysis_segment=None,
         exploratory_policy=dict(id=VERSION,confidence_calibrated=False,clinical_qualification=False),
         review_pipeline=dict(id=PIPELINE_VERSION,phase='zero phase on completed native-time segments',filters=r.config.to_dict() if r else {}))
     def progress(text):emit(dict(kind='progress',value=text))
     try:
         if cancelled():raise Cancelled()
-        try:window,entries,candidates=select_window(r,cancelled,progress,offset,duration)
+        try:
+            window = trace_window(r, offset, duration)
         except ValueError as exc:
-            result.update(status='completed',reason=str(exc),reportable=False)
-            result['measurements']=empty(str(exc));entries=None;window=None;candidates=[]
-        result['report_window']=window;result['window_selection']=dict(candidates=candidates,criterion='joint QRS repeatability and contrast; display/models only; no individual endpoints or model scores')
-        if window is None:
-            result['unavailable']=[dict(model=k,reason=result.get('reason','Sem gravação elegível.')) for k in catalog()['models']]
+            reason = str(exc)
+            result.update(status='completed', reason=reason, reportable=False, classification=inconclusive(reason),
+                          measurements=empty(reason), unavailable=[dict(model=k, reason=reason) for k in catalog()['models']])
             emit(dict(kind='measurements',value=result['measurements']));return json_value(result)
-        a,b=window['first_sample'],window['last_sample_exclusive']
-        progress('Alinhando a gravação completa e estimando limites globais nas medianas')
+        progress('Alinhando o trecho contínuo e estimando limites globais nas medianas')
         m,representatives,audit,qtc_label=analyze_medians(r,cancelled)
-        result.update(measurements=m,representative=representatives,alignment=audit,
-                      selected_lead='I',qtc_label=qtc_label,reportable=True,trace_only=not bool(representatives),
+        segment = audit['segment']
+        candidates = []
+        if segment is not None:
+            window, candidates = select_window(r, window, segment, cancelled, progress, offset, duration)
+        window['analysis_eligible'] &= bool(representatives)
+        result.update(measurements=m,representative=representatives,alignment=audit,analysis_segment=segment,
+                      report_window=window,selected_lead='I',qtc_label=qtc_label,reportable=True,
+                      trace_only=not window['analysis_eligible'],
+                      window_selection=dict(candidates=candidates,criterion='joint QRS repeatability and contrast in the analysis segment'),
                       qt=dict(method=VERSION,source='global_medians_only',neural_segmenter_used=False))
-        # A report-window quality decision cannot invalidate whole-record medians.
-        window['analysis_eligible']=bool(representatives)
         emit(dict(kind='measurements',value=m))
         if not representatives:
-            result.update(status='completed')
-            result['unavailable']=[dict(model=k,reason='Sem conjunto de batimentos completos.') for k in catalog()['models']]
+            reason = audit.get('reason') or 'Sem batimentos completos suficientes no trecho analisado.'
+            result.update(status='completed', classification=inconclusive(reason),
+                          unavailable=[dict(model=k, reason=reason) for k in catalog()['models']])
             return json_value(result)
         result['templates_complete']=True
         classification=classify(r,m,representatives)
@@ -63,6 +67,11 @@ def analyze_review(recording,emit,cancelled,infer,qt_infer=None,offset=0.,durati
             result.update(status='completed',elapsed_seconds=time.perf_counter()-began,models_requested=False)
             return json_value(result)
         result['models_requested']=True
+        if not window['analysis_eligible']:
+            result.update(status='completed', elapsed_seconds=time.perf_counter()-began,
+                          unavailable=[dict(model=k, reason=window['reason']) for k in catalog()['models']])
+            return json_value(result)
+        a,b=window['first_sample'],window['last_sample_exclusive']
         for model,spec in catalog()['models'].items():
             if cancelled():raise Cancelled()
             check=inspect_window(r,model,window['offset_seconds'],require_calibration=False)
@@ -71,7 +80,7 @@ def analyze_review(recording,emit,cancelled,infer,qt_infer=None,offset=0.,durati
                 reason='; '.join(check.get('reasons',[])) or 'Derivações/convenção indisponíveis na janela comum.'
                 value=dict(model=model,reason=reason);result['unavailable'].append(value);emit(dict(kind='unavailable',value=value));continue
             item=dict(model=model,name=spec['name'],leads=spec['leads'],hypothesis='Sinal preservado' if empirical(r) else 'Convenção referenciada',
-                offset_seconds=window['offset_seconds'],duration_seconds=10,first_sample=a,last_sample_exclusive=b,
+                offset_seconds=window['offset_seconds'],duration_seconds=window['duration_seconds'],first_sample=a,last_sample_exclusive=b,
                 mode='normal',raw_multipliers=signs_normal,evidence=result['evidence'],operational_profile=result['operational_profile'],
                 source_key=key,status='synthetic' if r.meta.get('synthetic') else 'unvalidated_experiment',scores=[])
             progress(spec['name'])

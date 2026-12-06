@@ -15,17 +15,17 @@ def similarity(a, b):
     return float(np.sum(a*b) / denominator) if denominator > 1e-12 else -1.
 
 
-def p_association(stack, medians, points, segment_starts):
+def p_association(stack, medians, points):
     """Compare P shape and timing on the shared QRS clock, without new fiducials."""
     leads = [lead for lead in ('I', 'II') if lead in medians]
     if 'I' not in medians:
         return None
     waves = np.column_stack([medians[lead]['pt'] for lead in leads])
-    result = aligned_p_support(stack[:, :, :len(leads)], waves, points, segment_starts)
+    result = aligned_p_support(stack[:, :, :len(leads)], waves, points)
     return dict(result, leads=leads) if result is not None else None
 
 
-def aligned_p_support(stack, waves, points, segment_starts):
+def aligned_p_support(stack, waves, points, groups_by_sample=None):
     """Verify a proposed median P against the same projection of the original beats."""
     if len(stack) < 5 or not all(k in points for k in ('pon', 'poff', 'qon')):
         return None
@@ -58,7 +58,9 @@ def aligned_p_support(stack, waves, points, segment_starts):
                     dispersion_ms=spread, supported=len(delays) >= .9*observed and spread is not None and spread <= 20)
 
     result = summarize(np.ones(len(stack), dtype=bool))
-    segment_starts = np.asarray(segment_starts)
+    if groups_by_sample is None:
+        return result
+    segment_starts = np.asarray(groups_by_sample)
     groups = []
     for boundary in np.unique(segment_starts):
         eligible = segment_starts == boundary
@@ -66,22 +68,6 @@ def aligned_p_support(stack, waves, points, segment_starts):
             groups.append(dict(summarize(eligible), first_sample=int(boundary)))
     return dict(result, segments=groups,
                 supported=result['supported'] and all(v['supported'] for v in groups))
-
-
-def rhythm_coverage(recording, qualified_segments):
-    """Measure missing time, including transport gaps not represented in quality.npy."""
-    start = float(recording.meta['start'])
-    end = min(float(recording.meta.get('end') or recording.last_time), recording.last_time) + 1/FS
-    duration = max(end-start, 1/FS)
-    gaps = []
-    previous = start
-    for first, last in qualified_segments:
-        gaps.append(float(recording.times[first]) - previous)
-        previous = float(recording.times[last-1]) + 1/FS
-    gaps.append(end-previous)
-    observed = sum(last-first for first, last in qualified_segments)/FS
-    return dict(seconds=observed, duration_seconds=duration, fraction=min(1., observed/duration),
-                longest_gap_seconds=max(0., *gaps), segments=qualified_segments)
 
 
 def _vector(curves):

@@ -89,12 +89,14 @@ originais. Salvar novamente grava a versão 2, sem alterar os valores recebidos.
 
 Capturas pessoais e relatórios não devem entrar no Git. Os testes usam dados sintéticos.
 
-## Análise local e revisão dos marcos (0.18.1 exploratória)
+## Análise local e revisão dos marcos (0.18.2 exploratória)
 
-A gravação completa alimenta um alinhamento comum às derivações: cada batimento
-recebe o mesmo deslocamento temporal em todas elas. Batimentos de morfologia
-claramente distinta são excluídos do conjunto nas seis derivações, com motivo
-visível. Eles continuam na sequência usada para frequência cardíaca e RR.
+O aplicativo seleciona o maior trecho contínuo com qualidade suficiente e pelo
+menos 10 s simultâneos em seis derivações. Quando só DI atinge esse mínimo, a
+análise usa o maior trecho contínuo dessa derivação. Cada batimento recebe o
+mesmo deslocamento temporal nas derivações analisadas. Batimentos de morfologia
+claramente distinta são excluídos da mediana, com motivo visível. Eles continuam
+na sequência do trecho usada para frequência cardíaca e RR.
 
 As medianas por derivação recebem suavização limitada e sustentam os limites globais de P, QRS e T e as
 medidas P, QRS, PR, QT e QTc. Os mesmos marcadores aparecem nas curvas, inclusive
@@ -119,8 +121,8 @@ clique ou arraste na curva e use as setas para ajustar uma amostra por vez
 **Dispersão dos batimentos** mostra a faixa entre os percentis 25 e 75 dos
 batimentos alinhados. Use **Sem marca** quando o limite continuar duvidoso.
 **Confirmar marcos e aplicar** recalcula os intervalos e os critérios
-determinísticos a partir dos pontos exibidos. FC e RR vêm da sequência
-original. **Salvar bruto** na tela inicial grava a revisão no arquivo
+determinísticos a partir dos pontos exibidos. FC e RR vêm dos batimentos
+originais do trecho analisado. **Salvar bruto** na tela inicial grava a revisão no arquivo
 `.kardia`. O editor também está em **Detalhes da análise**, onde
 **Salvar captura…** grava a mesma revisão.
 
@@ -155,10 +157,10 @@ com aviso explícito, também nos critérios de frequência e intervalos. Sem se
 QTcF é comparado com ambos os limiares; discordâncias aparecem como possíveis
 somente nos detalhes. O ritmo sinusal pode assumir a polaridade exibida, mantendo
 as verificações de P, associação P–QRS e qualidade, com motivos específicos.
-Quando as lacunas impedem a conclusão sobre a gravação inteira, o aplicativo
-pode indicar ritmo regular compatível com sinusal nos trechos válidos. A
-conclusão exige concordância entre os trechos avaliados e pelo menos 10 s
-contínuos com associação P–QRS sustentada. [Referência sobre tiras contínuas de 10 s para análise de ritmo](https://www.ahajournals.org/doi/pdf/10.1161/circulationaha.106.180200).
+Quando a análise cobre parte da gravação, o aplicativo indica o intervalo usado
+para a conclusão. Se o resultado for inconclusivo, o motivo aparece abaixo da
+conclusão. A avaliação de ritmo sinusal mantém a verificação da associação P–QRS.
+[Referência sobre tiras contínuas de 10 s para análise de ritmo](https://www.ahajournals.org/doi/pdf/10.1161/circulationaha.106.180200).
 Achados da mediana completa alimentam a conclusão. Alterações presentes apenas
 em subconjuntos e descrições de P/T bifásicas ou T com entalhe ficam nos detalhes.
 A instabilidade dos intervalos também preserva o resultado da mediana completa
@@ -169,8 +171,8 @@ Nos detalhes, clique em um achado ou descrição para abrir sua evidência em
 **Curvas e marcos**. Derivações envolvidas ficam empilhadas com escalas comuns;
 pontos e faixas numerados correspondem à tabela de valores e limiares. Possibilidades
 de subconjuntos sobrepõem suas curvas à mediana completa, com seletor de origem.
-Para frequência e regularidade, o gráfico de RR mostra a gravação inteira; clicar
-em um RR localiza o trecho de 10 segundos no traçado contínuo.
+Para frequência e regularidade, o gráfico mostra os RR do trecho analisado.
+Clique em um RR para localizar o trecho de 10 segundos no traçado contínuo.
 [Método e apresentação das evidências na versão 0.15.0](docs/evidence-0150.md).
 [Revisão dos limites de P e do ritmo na versão 0.16.0](docs/rhythm-0160.md).
 [Seleção de derivações e avaliação do ritmo na versão 0.17.0](docs/leads-and-rhythm-0170.md).

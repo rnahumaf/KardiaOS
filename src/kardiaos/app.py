@@ -197,6 +197,9 @@ class Window(QMainWindow):
         self.measure_panel=QWidget();panel=QVBoxLayout(self.measure_panel);panel.setContentsMargins(0,0,0,0);panel.setSpacing(6)
         self.analysis_summary=label('Análise automática · aguardando captura',wrap=True)
         self.analysis_summary.setStyleSheet('font-size:15px;font-weight:600');panel.addWidget(self.analysis_summary)
+        self.analysis_context = label('', 'muted', True)
+        self.analysis_context.setTextFormat(Qt.TextFormat.PlainText)
+        self.analysis_context.hide();panel.addWidget(self.analysis_context)
         self.analysis_findings=label('',wrap=True);self.analysis_findings.hide();panel.addWidget(self.analysis_findings)
         self.analysis_pending=label('', 'muted', True);self.analysis_pending.hide();panel.addWidget(self.analysis_pending)
         self.analysis_quality=label('', 'muted', True);self.analysis_quality.setStyleSheet('color:#855b11;');self.analysis_quality.hide();panel.addWidget(self.analysis_quality)
@@ -782,6 +785,10 @@ class Window(QMainWindow):
         review = (result or {}).get('measurements', {}).get('landmark_review', {})
         if review.get('origin') == 'manual':
             self.analysis_summary.setText(self.analysis_summary.text()+' · Marcos revisados manualmente')
+        from .analysis_presentation import conclusion_details, pending_messages
+        context = '\n'.join(filter(None, conclusion_details(result or {})))
+        self.analysis_context.setText(context)
+        self.analysis_context.setVisible(bool(context))
         findings = []
         for item in classification.get('findings', []):
             if classification.get('sinus_supported') and item['id'] in ('irregular', 'premature'):
@@ -791,7 +798,6 @@ class Window(QMainWindow):
             findings.append(item['label'])
         self.analysis_findings.setText('; '.join(findings[:2])+(f'; mais {len(findings)-2} nos detalhes.' if len(findings)>2 else ''))
         self.analysis_findings.setVisible(bool(findings))
-        from .analysis_presentation import pending_messages
         pending=pending_messages(classification,compact=True)
         text='Pendências: '+' '.join(pending[:2])+ (f' Mais {len(pending)-2} nos detalhes.' if len(pending)>2 else '') if pending else ''
         self.analysis_pending.setText(text);self.analysis_pending.setToolTip('\n'.join(pending));self.analysis_pending.setVisible(bool(text))
@@ -813,7 +819,7 @@ class Window(QMainWindow):
         self.qtc_unavailable.setText('QTcF indisponível: '+reason if reason else '')
         self.qtc_unavailable.setVisible(bool(reason))
         window=(result or {}).get('report_window')
-        self.measure_panel.setToolTip(f"Trecho do laudo: {window['offset_seconds']:g}–{window['offset_seconds']+window['duration_seconds']:g} s. Medidas da gravação completa." if window else '')
+        self.measure_panel.setToolTip(f"Trecho do laudo: {window['offset_seconds']:g}–{window['offset_seconds']+window['duration_seconds']:g} s." if window else '')
 
     def save_preferences(self,*_):
         if not self._preferences_ready or self.demo:return

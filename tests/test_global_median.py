@@ -39,6 +39,7 @@ def test_shared_morphology_decision_preserves_original_rhythm(case):
     r = Recording(synthetic=True)
     raw = np.round(x / 4).astype(np.int16) * 4
     r.append(0, np.column_stack([raw, raw // 2 & -4]), True)
+    r.lead_modes[:r.n] = 6  # The synthetic fixture starts with both channels stable.
     r.meta.update(start=0., end=r.last_time)
     m, reps, audit, _ = analyze(r)
     assert len(reps) == 6
@@ -134,13 +135,13 @@ def test_single_lead_never_fabricates_other_derivations():
     assert list(reps) == ['I'] and m['additional_leads'] == []
 
 
-def test_rhythm_keeps_i_only_portion_of_mixed_recording():
+def test_rhythm_and_medians_use_the_same_six_lead_segment():
     r = signal_record()
     r.raw[4500:r.n, 1] |= 1
     r.lead_modes[4500:r.n] = 1
     _, reps, audit, _ = analyze(r)
     assert len(reps) == 6 and max(audit['source_centers']) < 4500
-    assert max(audit['rhythm']['detected_peaks']) > 8500
+    assert max(audit['rhythm']['detected_peaks']) < 4500
 
 
 def test_missing_wave_does_not_hide_any_median():

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButto
     QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QFileDialog,QMessageBox,QComboBox,QScrollArea,QFrame)
 from .automatic_analysis import automatic_analysis,analysis_key,cache_analysis,cached_analysis
 from .measurement_quality import warning as quality_warning, detail as quality_detail
-from .analysis_presentation import criterion_group
+from .analysis_presentation import conclusion_details, criterion_group
 from .orientation import evidence_state
 from .timing_plot import TimingPlot
 from .evidence_view import EvidencePanel
@@ -56,6 +56,9 @@ class AutomaticAnalysisDialog(QDialog):
             scroll.setWidget(widget);self.tabs.addTab(scroll,title);return layout
         nb=page('Resumo');self.network_tab=0
         self.classification_summary=label('Aguardando análise.');self.classification_summary.setStyleSheet('font-size:16px;font-weight:600');nb.addWidget(self.classification_summary)
+        self.conclusion_context = label('')
+        self.conclusion_context.setObjectName('muted')
+        self.conclusion_context.hide();nb.addWidget(self.conclusion_context)
         self.findings_label=label('');nb.addWidget(self.findings_label)
         self.pending_label=label('');nb.addWidget(self.pending_label)
         self.qtc_summary=label('');self.qtc_summary.setObjectName('muted');nb.addWidget(self.qtc_summary)
@@ -92,7 +95,7 @@ class AutomaticAnalysisDialog(QDialog):
         method_toggle.toggled.connect(self.criteria_table.setVisible)
         nb.addWidget(self.technical_body);self.technical_body.hide();nb.addStretch()
         self.criteria_toggle.toggled.connect(self.toggle_criteria)
-        mb=page('Medidas');self.measure_note=label('Medianas da gravação completa; intervalos globais.');mb.addWidget(self.measure_note)
+        mb=page('Medidas');self.measure_note=label('Medianas do trecho analisado · intervalos globais');mb.addWidget(self.measure_note)
         self.measure_table=QTableWidget(0,3);self.measure_table.setHorizontalHeaderLabels(['Medição','Valor','Método / indisponibilidade'])
         self.measure_table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
         for col in (0,1):self.measure_table.horizontalHeader().setSectionResizeMode(col,QHeaderView.ResizeMode.ResizeToContents)
@@ -202,6 +205,7 @@ class AutomaticAnalysisDialog(QDialog):
         self.show_all_curves();self.evidence_panel.set_result({})
         self.result=None;self.clear_rule_tables();self.measure_table.setRowCount(0)
         self.classification_summary.setText('Atualizando a análise…');self.findings_label.clear();self.pending_label.clear();self.feature_table.setRowCount(0)
+        self.conclusion_context.clear();self.conclusion_context.hide()
         self.quality_summary.clear();self.quality_summary.hide();self.qtc_summary.clear()
         for widget in (self.morphology_label,self.possibilities_label,self.limitations_label):widget.clear();widget.hide()
         self.measurements_by_lead=[];self.lead_selector.clear();self.criteria_table.setRowCount(0);self.beat_selector.clear();self.timing_plot.set_measurement(None)
@@ -275,8 +279,14 @@ class AutomaticAnalysisDialog(QDialog):
         self.clear_rule_tables()
         classification=result.get('classification',{})
         self.classification_summary.setText(classification.get('summary',result.get('reason') or 'Análise automática inconclusiva'))
+        context = '\n'.join(filter(None, conclusion_details(result)))
+        self.conclusion_context.setText(context)
+        self.conclusion_context.setVisible(bool(context))
         findings=classification.get('findings',[])
-        self.findings_label.setText('Achados\n'+'\n'.join('• '+v['label'] for v in findings) if findings else 'Nenhuma alteração detectada nos critérios avaliados.' if classification.get('status')=='no_findings' else 'Consulte as pendências antes de interpretar o resultado.')
+        findings_text = ('Achados\n'+'\n'.join('• '+v['label'] for v in findings) if findings else
+                         'Nenhuma alteração detectada nos critérios avaliados.' if classification.get('status')=='no_findings' else '')
+        self.findings_label.setText(findings_text)
+        self.findings_label.setVisible(bool(findings_text))
         from .analysis_presentation import pending_messages
         reasons=pending_messages(classification)
         self.pending_label.setText('Pendências\n'+'\n'.join('• '+v for v in reasons) if reasons else '')

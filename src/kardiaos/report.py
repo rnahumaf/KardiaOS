@@ -12,6 +12,7 @@ from .automatic_analysis import analysis_key,cached_analysis
 from .measurement_quality import alerts
 from .landmark_review import origin_label
 from .processing import profile_label,empirical
+from .analysis_presentation import conclusion_details
 
 DEFAULT_IMAGEABLE=(3.,3.,291.,204.)
 MIN_STRIP_HEIGHT = 24.  # mm
@@ -235,7 +236,11 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
             scope += f' | {window_label}'
     else:
         scope = window_label
-    _text(c,f'{scope} | gravação {plan["recording_end"]-plan["begin"]:.3f} s',x0,top-21)
+    reason, analyzed_span = conclusion_details(analysis or {})
+    scope += f' | gravação {plan["recording_end"]-plan["begin"]:.3f} s'
+    if plan['inferred'] and analyzed_span:
+        scope += f' | {analyzed_span}'
+    _text(c,scope,x0,top-21)
     times=recording.times[:recording.n];gaps=np.r_[False,~np.isclose(np.diff(times),1/300,atol=1e-6,rtol=0)]
     for row in plan['rows']:
         left=row['data_x'];bottom=row['top']-row['h'];baseline=row['baseline']
@@ -279,7 +284,10 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
                 k=marker['index']
                 if 0<=k<len(px):
                     c.setStrokeColor(HexColor('#6e817d'));c.setLineWidth(.5);c.line(px[k]*mm,(py[k]-.8)*mm,px[k]*mm,(py[k]+.8)*mm)
-    if plan['inferred'] and analysis.get('classification'):
+    if reason:
+        _text(c,analysis['classification']['summary'],x0,y0+17,7,True)
+        _text(c,reason,x0,y0+12,7)
+    elif plan['inferred'] and analysis.get('classification'):
         summary=analysis['classification']['summary']
         _text(c,summary,x0,y0+17,7,True)
         items=analysis.get('hypotheses',[])

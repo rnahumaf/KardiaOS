@@ -9,10 +9,7 @@ from .orientation import normal_signs
 from .morphology_rules import describe_wave
 from .signal import FS
 
-VERSION = 'limb-rules-9'
-MIN_RHYTHM_COVERAGE = .90
-MAX_RHYTHM_GAP_SECONDS = 2.
-MIN_CONTINUOUS_RHYTHM_SECONDS = 10
+VERSION = 'limb-rules-10'
 GROUPS = [('I', 'aVL'), ('II', 'III', 'aVF')]
 DESCRIPTIONS = ('p_biphasic', 't_biphasic', 't_notched')
 
@@ -30,19 +27,8 @@ def contiguous(leads):
     return sorted(set().union(*(set(leads).intersection(g) for g in GROUPS if len(set(leads).intersection(g)) >= 2)))
 
 
-def rhythm_quality(recording, measurement):
-    alignment = measurement.get('alignment', {})
-    coverage = alignment.get('rhythm', {}).get('coverage')
-    if coverage is not None:
-        return coverage['fraction'] >= MIN_RHYTHM_COVERAGE and coverage['longest_gap_seconds'] <= MAX_RHYTHM_GAP_SECONDS
-    if alignment.get('unusable_segments'):
-        return False
-    if 'first_sample' not in measurement or 'last_sample_exclusive' not in measurement:
-        return bool(not recording.gaps and np.all(recording.quality[:recording.n]))
-    first, last = measurement['first_sample'], measurement['last_sample_exclusive']
-    time = recording.times[first:last]
-    quality = recording.quality[first:last]
-    return bool(len(time) and np.all(quality) and np.allclose(np.diff(time), 1/300, atol=1e-6, rtol=0))
+def inconclusive(reason):
+    return dict(status='inconclusive', summary='Análise automática inconclusiva', reason=reason)
 
 
 def features(measurement, representatives):
@@ -215,33 +201,15 @@ def classify(recording, measurement, representatives, *, feature_data=None, chec
         elif association['dispersion_ms'] is None or association['dispersion_ms'] > 20:
             sinus_reasons.append('Dispersão da associação P–QRS acima do limite técnico de 20 ms')
         else:
-            sinus_reasons.append('Associação P–QRS diverge entre trechos válidos')
+            sinus_reasons.append('Associação P–QRS inconsistente')
     if pr is None:sinus_reasons.append('PR indisponível')
     if alignment.get('accepted_beats',0)<5:sinus_reasons.append('Menos de cinco batimentos aceitos')
     identified = {event['sample'] for event in events}
     unexplained = sum(item['sample'] not in identified for item in alignment.get('excluded', []))
     if unexplained:
         sinus_reasons.append(f'{unexplained} batimento(s) de morfologia distinta ainda sem caracterização')
-    usable_rhythm = rhythm_quality(recording, measurement)
-    coverage = rhythm.get('coverage')
-    supported_starts = {group['first_sample'] for group in (association or {}).get('segments', [])
-                        if group['supported']}
-    # A limited conclusion still requires concordant P–QRS and RR evidence,
-    # including a continuous segment with enough individually matched beats.
-    limited_rhythm = (not usable_rhythm and not sinus_reasons and regular is True and not events
-                      and coverage is not None and any(
-                          first in supported_starts and last-first >= MIN_CONTINUOUS_RHYTHM_SECONDS*FS
-                          for first, last in coverage.get('segments', [])))
-    if limited_rhythm:
-        derivation = ' em DI' if only_di else ''
-        sinus_label = f'Ritmo regular compatível com sinusal{derivation} nos trechos válidos'
-    elif not usable_rhythm:
-        sinus_reasons.append('Trechos sem qualidade/continuidade suficiente na janela analisada')
     sinus = not sinus_reasons if all(l in valid for l in needed) and pr is not None else None
     sinus_limitations = [] if orientation_ok else ['Ritmo avaliado assumindo a polaridade exibida, sem referência validada.']
-    if coverage and coverage['longest_gap_seconds'] > 1/FS:
-        sinus_limitations.append(f"Ritmo avaliado nos trechos válidos: {coverage['seconds']:.1f} de {coverage['duration_seconds']:.1f} s. "
-                                 f"Maior perda de sinal ou de continuidade: {coverage['longest_gap_seconds']:.2f} s.")
     for row in rows:
         if c['age_years'] is None and row['id'] not in ('irregular','premature',*DESCRIPTIONS):
             row['limitations'].append('Idade não informada: comparação exploratória com limiares de adulto.')
@@ -254,10 +222,16 @@ def classify(recording, measurement, representatives, *, feature_data=None, chec
         guard_rules(recording,measurement,rows)
     findings=[r for r in rows if r['status']=='detected' and r['presentation']=='finding']
     missing=[r for r in rows if r['required_for_normal'] and r['status']=='unavailable']
-    if limited_rhythm:
-        summary=sinus_label
-        status='partial'
-    elif only_di and sinus and regular:
+    result = dict(version=VERSION,context=c,rules=rows,features=data,
+        morphology=[r for r in rows if r['presentation']=='description'],
+        possibilities=[r for r in rows if r.get('possible') and r['presentation']=='finding'],
+        sinus_reasons=sinus_reasons,p_association=association,sinus_label=sinus_label,
+        sinus_limitations=sinus_limitations,sinus_leads=list(needed),
+        sinus_supported=sinus,regular=regular,rr_cv=cv,findings=findings,
+        limitations=['Derivações de membros; sem precordiais.','Amplitudes estimadas pelo perfil ativo; hipóteses exploratórias.',
+                     'Sem inferência de infarto, eletrólitos, aumento de câmaras ou bloqueio de ramo específico.'],
+        missing=[r['label'] for r in missing]+([] if sinus else ['Critérios de ritmo sinusal não estabelecidos: '+'; '.join(sinus_reasons)+'.']))
+    if only_di and sinus and regular:
         summary='Ritmo regular compatível com sinusal em DI'
         status=('partial' if missing else 'findings') if findings else 'no_findings'
     elif not findings and sinus and regular:
@@ -277,13 +251,14 @@ def classify(recording, measurement, representatives, *, feature_data=None, chec
     elif pd is not None and qrs is None and {'pon', 'poff'}.issubset(measurement.get('global_fiducials', {})):
         summary = 'Onda P identificada na mediana' + (' de DI' if only_di else '') + '. Duração do QRS indeterminada.'
         status = 'partial'
-    else: summary='Análise automática inconclusiva';status='inconclusive'
-    return dict(version=VERSION,status=status,summary=summary,context=c,rules=rows,features=data,
-        morphology=[r for r in rows if r['presentation']=='description'],
-        possibilities=[r for r in rows if r.get('possible') and r['presentation']=='finding'],
-        sinus_reasons=sinus_reasons,p_association=association,sinus_label=sinus_label,
-        sinus_limitations=sinus_limitations,sinus_leads=list(needed),
-        sinus_supported=sinus,regular=regular,rr_cv=cv,findings=findings,
-        limitations=['Derivações de membros; sem precordiais.','Amplitudes estimadas pelo perfil ativo; hipóteses exploratórias.',
-                     'Sem inferência de infarto, eletrólitos, aumento de câmaras ou bloqueio de ramo específico.'],
-        missing=[r['label'] for r in missing]+([] if sinus else ['Critérios de ritmo sinusal não estabelecidos: '+'; '.join(sinus_reasons)+'.']))
+    else:
+        if alignment.get('accepted_beats', 0) < 5:
+            reason = 'Menos de cinco batimentos aceitos no trecho analisado.'
+        elif pr is None:
+            reason = 'Marcos de P ou QRS insuficientes para medir o PR.'
+        elif regular is None:
+            reason = 'Intervalos RR insuficientes para avaliar a regularidade.'
+        else:
+            reason = sinus_reasons[0].rstrip('.') + '.'
+        return dict(result, **inconclusive(reason))
+    return dict(result, status=status, summary=summary)

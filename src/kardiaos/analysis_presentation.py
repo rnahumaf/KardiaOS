@@ -1,6 +1,20 @@
 """Presentation of incomplete criteria without changing their rule status."""
 
 
+def conclusion_details(result):
+    classification = result.get('classification', {})
+    reason = classification.get('reason')
+    reason_line = f'Motivo: {reason}' if classification.get('status') == 'inconclusive' and reason else ''
+    segment = result.get('analysis_segment')
+    if not segment or not segment['limited']:
+        return reason_line, ''
+    start = segment['offset_seconds']
+    end = start + segment['duration_seconds']
+    interval = f'{start:.2f} a {end:.2f}'.replace('.', ',')
+    leads = 'seis derivações' if segment['layout'] == 'six' else 'DI'
+    return reason_line, f'Análise do trecho de {interval} s em {leads}.'
+
+
 def criterion_group(rule):
     if rule['status'] == 'detected':
         return 'detected'

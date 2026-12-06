@@ -248,7 +248,7 @@ class EvidencePanel(QWidget):
             self.caption.setText(self.caption.text()+'\n'+' '.join(d['classification']['sinus_limitations']))
         self.caption.setToolTip('\n'.join(r.get('limitations',[])))
         if self.key=='sinus' and d['classification'].get('sinus_reasons'):self.caption.setText(self.caption.text()+'\n'+'; '.join(d['classification']['sinus_reasons']))
-        self.legend.setText('Traçado DI e RR da gravação completa. Clique em um RR para localizar seu trecho. Âmbar: RR fora da faixa de regularidade.' if rhythm else
+        self.legend.setText('RR do trecho analisado sobre o traçado de DI. Clique em um RR para localizar seu trecho. Âmbar: RR fora da faixa de regularidade.' if rhythm else
             ('Verde: mediana completa · âmbar tracejado: subconjunto · círculos e faixas: evidência selecionada.' if d['subset']>=0 else 'Verde: mediana completa · círculos e faixas âmbar: evidência selecionada.')+' Escalas comuns; amplitudes relativas à base PR, quando disponível. Linha tracejada: limiar.')
         values=[]
         self.table.setHorizontalHeaderLabels(['Derivação','Medição','Evidência / limiar'])
@@ -257,7 +257,7 @@ class EvidencePanel(QWidget):
             rr=np.asarray(d['rhythm'].get('rr_seconds',[]));c=d['classification'];hr=d['metrics'].get('heart_rate',{}).get('value')
             if self.key in ('brady', 'tachy'):
                 self.legend.setText('A regra compara a FC calculada pelo RR mediano com o limiar. Os RR individuais aparecem como contexto.')
-            values=[['FC da gravação',f'{hr:g} bpm' if hr is not None else 'Indisponível',r.get('criterion','')],
+            values=[['FC do trecho analisado',f'{hr:g} bpm' if hr is not None else 'Indisponível',r.get('criterion','')],
                 ['RR mediano',f'{np.median(rr)*1000:.1f} ms' if len(rr) else 'Indisponível',f"CV: {c['rr_cv']*100:.1f}%" if c.get('rr_cv') is not None else 'RR insuficientes']]
         elif self.key == 'premature':
             events = d['rhythm'].get('premature', {}).get('events', [])

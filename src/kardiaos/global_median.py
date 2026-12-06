@@ -1,4 +1,4 @@
-"""Whole-record synchronized median beats and global limb-lead intervals.
+"""Synchronized median beats and global limb-lead intervals in continuous signal.
 
 One QRS clock, one translation and one morphology decision per beat. No temporal
 warping, per-beat amplitude normalization, individual-beat delineation or neural
@@ -14,13 +14,14 @@ from .median_landmarks import smooth_median, delineate_medians
 from .processing import scale_and_signs
 from .signal import six_leads
 from .measurement_engine import empty
-from .rhythm_analysis import analyze_premature, p_association, rhythm_coverage, similarity
+from .rhythm_analysis import analyze_premature, p_association, similarity
 from .landmark_review import LABELS, review_state
+from .review_window import MIN_ANALYSIS_SECONDS
 
 FS = 300
-VERSION = 'global-median-8'
+VERSION = 'global-median-9'
 LEADS = ['I', 'II', 'III', 'aVR', 'aVL', 'aVF']
-METHOD = 'Limites globais nas medianas alinhadas da gravação completa'
+METHOD = 'Limites globais nas medianas alinhadas do trecho contínuo analisado'
 
 
 def qtc_blockers(qt, qrs, rr):
@@ -67,7 +68,29 @@ def segments(recording, channels):
     good &= (t >= float(r.meta['start']) - 1e-7) & (t <= float(r.meta.get('end') or r.last_time) + 1e-7)
     cuts = sorted(set([0, r.n, *list(np.flatnonzero(np.diff(good.astype(int))) + 1),
                        *list(np.flatnonzero(~np.isclose(np.diff(t), 1 / FS, atol=1e-6, rtol=0)) + 1)]))
-    return [(a, b) for a, b in zip(cuts[:-1], cuts[1:]) if good[a] and b - a >= 2 * FS]
+    return [(a, b) for a, b in zip(cuts[:-1], cuts[1:]) if good[a]]
+
+
+def analysis_input(recording, cancelled):
+    """Prefer simultaneous leads, with DI as a fallback for insufficient six-lead signal."""
+    from .automatic_analysis import Cancelled
+
+    rejected = False
+    for channels in (2, 1):
+        candidates = sorted(segments(recording, channels), key=lambda bounds: bounds[1] - bounds[0], reverse=True)
+        for first, last in candidates:
+            if last - first < MIN_ANALYSIS_SECONDS * FS:
+                break
+            if cancelled():
+                raise Cancelled()
+            if joint_quality(recording.raw[first:last, :channels]):
+                return (first, last, channels), ''
+            rejected = True
+    if rejected:
+        return None, 'Sinal com ruído excessivo ou variação insuficiente.'
+    if candidates:  # The last pass checks DI, which needs only one native channel.
+        return None, 'Tempo insuficiente para análise (<10 s contínuos com sinal válido).'
+    return None, 'Sem trecho contínuo com sinal e contato adequados.'
 
 
 def shared_peaks(raw):
@@ -169,77 +192,58 @@ def global_boundaries(medians, anchor, rr, stacks=None):
 
 
 def analyze(recording, cancelled=lambda: False):
-    from .automatic_analysis import Cancelled
     r = recording
-    modes = r.effective_modes()
-    six_segments = segments(r, 2) if np.any(modes == 6) else []
-    channels = 2 if six_segments else 1
+    bounds, reason = analysis_input(r, cancelled)
+    if bounds is None:
+        return empty(reason), {}, dict(version=VERSION, segment=None, reason=reason), 'QTc: erro na estimativa'
+
+    a, b, channels = bounds
     names = LEADS if channels == 2 else ['I']
+    start = float(r.meta['start'])
+    end = min(float(r.meta.get('end') or r.last_time), r.last_time) + 1/FS
+    duration = (b-a)/FS
+    segment = dict(first_sample=a, last_sample_exclusive=b, layout='six' if channels == 2 else 'di',
+                   offset_seconds=float(r.times[a])-start, duration_seconds=duration,
+                   limited=end-start-duration > .5/FS)
     factor, signs = scale_and_signs(r)
-    candidates, peaks_all, rr_all, incomplete, unusable = [], [], [], [], []
-    rr_pairs = []
-    qualified_segments = []
+    candidates, incomplete = [], []
     # Fixed shared crop; shifts never stretch P, QRS, T or an RR interval.
     pre, post = 105, 180
-    for a, b in six_segments if channels == 2 else segments(r, 1):
-        if cancelled(): raise Cancelled()
-        native = r.raw[a:b, :channels].astype(float) * np.asarray(signs[:channels])
-        if not joint_quality(native):
-            unusable.append(dict(first_sample=a,last_sample_exclusive=b,reason='Segmento sem sinal variável suficiente ou com ruído de alta frequência excessivo.'))
+    native = r.raw[a:b, :channels].astype(float) * np.asarray(signs[:channels])
+    peaks, align = shared_peaks(native)
+    absolute_peaks = (peaks + a).tolist()
+    rr = np.diff(peaks) / FS
+    rr_pairs = [list(pair) for pair in zip(absolute_peaks[:-1], absolute_peaks[1:])]
+    raw = six_leads(native) if channels == 2 else native
+    qrs = np.column_stack([dsp.preprocess(raw[:, ch]) for ch in range(len(names))])
+    pt = np.column_stack([t_filter(raw[:, ch]) for ch in range(len(names))])
+    for index, p in enumerate(peaks):
+        if p - pre - 12 < 0 or p + post + 12 >= b - a:
+            incomplete.append(dict(sample=int(a + p), reason='Janela incompleta na borda de um segmento contínuo.', scope='all_leads'))
             continue
-        qualified_segments.append((a, b))
-        peaks, align = shared_peaks(native)
-        peaks_all.extend((peaks + a).tolist())
-        rr_all.extend((np.diff(peaks) / FS).tolist())
-        rr_pairs.extend([[int(x+a),int(y+a)] for x,y in zip(peaks[:-1],peaks[1:])])
-        raw = six_leads(native) if channels == 2 else native
-        qrs = np.column_stack([dsp.preprocess(raw[:, ch]) for ch in range(len(names))])
-        pt = np.column_stack([t_filter(raw[:, ch]) for ch in range(len(names))])
-        for index, p in enumerate(peaks):
-            if p - pre - 12 < 0 or p + post + 12 >= b - a:
-                incomplete.append(dict(sample=int(a + p), reason='Janela incompleta na borda de um segmento contínuo.', scope='all_leads'))
-                continue
-            candidates.append(dict(p=int(p), absolute=int(a + p), start=a, align=align, raw=raw, qrs=qrs, pt=pt,
-                                   previous_rr=float((p - peaks[index - 1]) / FS) if index else float('inf'),
-                                   next_rr=float((peaks[index + 1] - p) / FS) if index + 1 < len(peaks) else float('inf')))
+        candidates.append(dict(p=int(p), absolute=int(a + p), start=a, align=align, raw=raw, qrs=qrs, pt=pt,
+                               previous_rr=rr[index-1] if index else float('inf'),
+                               next_rr=rr[index] if index < len(rr) else float('inf')))
     accepted, excluded = align_beats(candidates)
-    # A 6L morphology set may coexist with valid I-only portions. Keep those
-    # original beats in rhythm without manufacturing RR across missing contact.
-    if channels == 2:
-        peaks_all, rr_all, rr_pairs = [], [], []
-        for a, b in segments(r, 1):
-            if cancelled(): raise Cancelled()
-            cuts = [a, *list(a + np.flatnonzero(np.diff((modes[a:b] == 6).astype(int))) + 1), b]
-            for lo, hi in zip(cuts[:-1], cuts[1:]):
-                if hi - lo < 2 * FS: continue
-                count = 2 if np.all(modes[lo:hi] == 6) and np.all((r.raw[lo:hi, 1] & 3) == 0) and np.all(abs(r.raw[lo:hi,1].astype(float))<32760) else 1
-                native = r.raw[lo:hi, :count].astype(float) * np.asarray(signs[:count])
-                if not joint_quality(native): continue
-                peaks, _ = shared_peaks(native)
-                peaks_all.extend((peaks + lo).tolist()); rr_all.extend((np.diff(peaks) / FS).tolist())
-                rr_pairs.extend([[int(x+lo),int(y+lo)] for x,y in zip(peaks[:-1],peaks[1:])])
-    rr = np.asarray(rr_all, dtype=float)
     median_rr = float(np.median(rr)) if len(rr) else None
-    rhythm = dict(detected_peaks=peaks_all, rr_seconds=rr_all, rr_pairs=rr_pairs,
-                  coverage=rhythm_coverage(r, qualified_segments),
-                  method='RR originais, inclusive batimentos excluídos da mediana; sem atravessar lacunas')
-    audit = dict(version=VERSION, scope='whole_recording', channels=names, detected_beats=len(peaks_all),
-                 accepted_beats=len(accepted), excluded=excluded, incomplete=incomplete, unusable_segments=unusable,
+    rhythm = dict(detected_peaks=absolute_peaks, rr_seconds=rr.tolist(), rr_pairs=rr_pairs,
+                  method='RR originais do trecho analisado, inclusive batimentos excluídos da mediana')
+    audit = dict(version=VERSION, segment=segment, channels=names, detected_beats=len(absolute_peaks),
+                 accepted_beats=len(accepted), excluded=excluded, incomplete=incomplete,
                  exclusions_scope='all_leads', maximum_shift_samples=12,
                  source_centers=[c['absolute'] + c['shift'] for c in accepted],
                  original_peaks=[c['absolute'] for c in accepted], translation_samples=[c['shift'] for c in accepted],
                  rhythm=rhythm, clinical_validation=False)
     result = empty('Mediana sem batimentos completos suficientes.')
     result.update(method=METHOD, method_version=VERSION, global_intervals=True, lead='I',
-                  first_sample=int(np.searchsorted(r.times[:r.n], float(r.meta['start']) - 1e-7)),
-                  last_sample_exclusive=int(np.searchsorted(r.times[:r.n], float(r.meta.get('end') or r.last_time) + 1e-7)),
-                  offset_seconds=0., duration_seconds=float((r.meta.get('end') or r.last_time) - r.meta['start']),
-                  detected_peaks=peaks_all, fiducials=[], candidate_beats=len(candidates), beats=len(accepted),
+                  first_sample=a, last_sample_exclusive=b,
+                  offset_seconds=segment['offset_seconds'], duration_seconds=float(r.times[b-1]-r.times[a]),
+                  detected_peaks=absolute_peaks, fiducials=[], candidate_beats=len(candidates), beats=len(accepted),
                   pipeline=dict(id=VERSION, source='aligned_medians_only', sample_rate_hz=FS, highpass_hz=.5,
                                 lowpass_hz=80, pt_lowpass_hz=30, phase='zero', neural_endpoints=False, t_onset='ST/rising-limb change point', t_offset='baseline band return',
                                 median_smoothing='bounded Savitzky-Golay 7/4', detector_source='displayed_smoothed_medians'),
                   notes=['Intervalos globais das derivações de membros disponíveis; sem precordiais.',
-                         'FC e RR usam a sequência original completa; limites usam somente medianas.'],
+                         'FC e RR usam os batimentos do trecho analisado; os limites vêm das medianas.'],
                   alignment=audit, additional_leads=[])
     metrics = result['metrics']
     metrics['pr'] = dict(name='Intervalo PR global', unit='ms', value=None, status='unavailable', reason='Limites globais de P e QRS insuficientes.')
@@ -270,8 +274,7 @@ def analyze(recording, cancelled=lambda: False):
             sources = {key: dict(index=value, supporting_leads=[saved['point_leads'][key]], method='manual')
                        for key, value in points.items()}
         if points:
-            rhythm['p_association'] = p_association(stacks['pt'], medians, points,
-                                                   [c['start'] for c in accepted])
+            rhythm['p_association'] = p_association(stacks['pt'], medians, points)
         for ch, lead in enumerate(names):
             representatives[lead] = dict(unsmoothed_values_mv=unsmoothed[lead]*factor, postprocessing=smoothing[lead], values_mv=medians[lead]['qrs'] * factor, raw_values_mv=medians[lead]['raw'] * factor,
                 pt_values_mv=medians[lead]['pt'] * factor, aligned_beats_mv=stacks['qrs'][:, :, ch] * factor,
