@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt,QByteArray,QBuffer,QIODevice,QSize,QRectF
 from PySide6.QtGui import QImage,QPainter,QPixmap,QPageLayout,QPageSize
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPrintSupport import QPrinter,QPrinterInfo
-from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFileDialog,QMessageBox,QSizePolicy,QComboBox
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFileDialog,QMessageBox,QSizePolicy,QComboBox,QCheckBox
 from .report import pdf_bytes,page_plan,DEFAULT_IMAGEABLE
 from .review_window import recording_scope
 from .automatic_analysis import analysis_key,cache_analysis,cached_analysis
@@ -51,7 +51,7 @@ def print_page(data,printer,bounds=None):
 
 
 class PrintPreview(QDialog):
-    def __init__(self,recording,speed=25,gain=10,raw=False,parent=None,autostart=True,analysis=None):
+    def __init__(self,recording,speed=25,gain=10,raw=False,parent=None,autostart=True,analysis=None,*,circle_beats=True):
         super().__init__(parent);self.setWindowTitle('KardiaOS — Prévia de impressão');self.resize(1120,850);self.setMinimumSize(800,600)
         self.recording,self.speed,self.gain,self.raw=recording,speed,gain,raw
         self.capture = recording
@@ -60,7 +60,9 @@ class PrintPreview(QDialog):
         self.capture_key = self._desired_key
         self.data=b'';self.page_image=None;self.plan=None
         box=QVBoxLayout(self);box.setContentsMargins(20,16,20,16)
-        box.addWidget(QLabel(f'1 folha A4 paisagem · {speed:g} mm/s · {gain:g} mm/mV'))
+        heading=QHBoxLayout();heading.addWidget(QLabel(f'1 folha A4 paisagem · {speed:g} mm/s · {gain:g} mm/mV'));heading.addStretch()
+        self.circle_beats=QCheckBox('Circular batimentos alterados');self.circle_beats.setChecked(circle_beats)
+        heading.addWidget(self.circle_beats);box.addLayout(heading)
         self.span_note=QLabel('A gravação completa permanece disponível na tela.');self.span_note.setWordWrap(True);box.addWidget(self.span_note)
         row=QHBoxLayout();row.addWidget(QLabel('Impressora'));self.printers=QComboBox();self.printers.addItems(QPrinterInfo.availablePrinterNames())
         default=QPrinterInfo.defaultPrinterName()
@@ -81,6 +83,7 @@ class PrintPreview(QDialog):
         for button in (self.save_button,self.print_button,close):bottom.addWidget(button)
         box.addLayout(bottom);self.status=QLabel();self.status.setWordWrap(True);box.addWidget(self.status)
         self.printers.currentIndexChanged.connect(self.refresh)
+        self.circle_beats.toggled.connect(self.refresh)
         self.point_origin.activated.connect(self.choose_origin)
         self.request_analysis()
 
@@ -146,7 +149,8 @@ class PrintPreview(QDialog):
             return
         try:
             region=self.imageable();self.plan=page_plan(self.recording,self.speed,self.gain,self.raw,analysis=self.analysis,imageable=region)
-            self.data=pdf_bytes(self.recording,self.speed,self.gain,self.raw,analysis=self.analysis,imageable=region);self.page_image=render_page(self.data)
+            self.data=pdf_bytes(self.recording,self.speed,self.gain,self.raw,analysis=self.analysis,imageable=region,
+                                circle_beats=self.circle_beats.isChecked());self.page_image=render_page(self.data)
             p = self.plan
             layout = f'{len(p["rows"])} faixas de DI' if p['layout'] == 'di' else '6 derivações sincronizadas'
             self.span_note.setText(f'{layout} · trecho impresso {p["start"]-p["begin"]:.3f}–{p["end"]-p["begin"]:.3f} s'

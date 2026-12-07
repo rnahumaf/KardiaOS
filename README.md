@@ -34,8 +34,9 @@ O modo de demonstração é explicitamente sintético. Nunca se mistura a uma se
   conferir e corrigir separadamente os eixos com régua.
 - O PDF usa dimensões físicas A4 (297 × 210 mm), grade de 1/5 mm, velocidade
   de 25 ou 50 mm/s e ganho de 5, 10 ou 20 mm/mV. Imprima a 100%, sem ajustar à página.
-  Em **Imprimir** e **Exportar PDF**, DI ocupa as linhas do A4 com trechos
-  consecutivos. Na escala padrão, uma captura de 30 s ocupa seis linhas de 5 s.
+  Em **Imprimir** e **Exportar PDF**, DI segue até a margem útil antes de continuar
+  na linha seguinte. A 25 mm/s, com as margens padrão, os 30 s ocupam três linhas.
+  A última linha reserva espaço à direita para a mediana, quando disponível.
   Se a gravação exceder a capacidade da folha, o intervalo impresso inclui a
   janela automática de 10 s. O cabeçalho identifica os intervalos e a duração
   da gravação. Em seis derivações, as seis linhas mostram os mesmos 10 s.
@@ -44,6 +45,12 @@ O modo de demonstração é explicitamente sintético. Nunca se mistura a uma se
   sem qualidade suficiente, há somente traçado. Geometria incompatível com as
   margens ou amplitude bloqueia a saída, sem compressão. A gravação completa
   continua disponível na tela e no arquivo bruto.
+- **Circular batimentos alterados** destaca o QRS de cada batimento identificado
+  no traçado. O círculo contínuo indica um batimento prematuro. O tracejado indica
+  que a análise encontrou uma morfologia distinta de QRS, P ou T. Em **Localizar
+  batimento**, escolha o evento pela ordem no trecho analisado ou pelo tempo desde
+  o início da gravação. A opção também vale para o PDF e pode ser alterada na
+  prévia de impressão.
 - **A amplitude não foi calibrada.** O perfil padrão usa `1,5 × fator base` em
   mV estimados, sem inversão. É uma convenção operacional de pesquisa; não promove
   evidência de amplitude ou polaridade. O perfil Referência por canal continua
@@ -89,7 +96,7 @@ originais. Salvar novamente grava a versão 2, sem alterar os valores recebidos.
 
 Capturas pessoais e relatórios não devem entrar no Git. Os testes usam dados sintéticos.
 
-## Análise local e revisão dos marcos (0.18.2 exploratória)
+## Análise local e revisão dos marcos (0.19.0 exploratória)
 
 O aplicativo seleciona o maior trecho contínuo com qualidade suficiente e pelo
 menos 10 s simultâneos em seis derivações. Quando só DI atinge esse mínimo, a

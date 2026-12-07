@@ -12,8 +12,12 @@ from test_measurements import signal_record
 def test_di_rows_preserve_each_sample_once_and_physical_scales(speed,gain):
     r=signal_record();r.meta['acquisition_mode']='di'
     plan=page_plan(r,speed,gain,raw=True)
-    rows=plan['rows'];assert len(rows)==6 and plan['layout']=='di'
-    assert [row['duration'] for row in rows] == pytest.approx([5.]*6)
+    rows=plan['rows'];assert len(rows)==(3 if speed==25 else 6) and plan['layout']=='di'
+    full = 279 if speed == 25 else 274
+    for row in rows[:-1]:
+        assert row['duration'] * speed == pytest.approx(full)
+    assert all(row['grid_width'] == pytest.approx(full) for row in rows)
+    assert 0 < rows[-1]['duration'] * speed < full
     assert plan['remaining_seconds'] == pytest.approx(0)
     indices=np.concatenate([np.arange(v['first'],v['last']) for v in rows])
     np.testing.assert_array_equal(indices,np.arange(np.searchsorted(r.times[:r.n], r.meta['start']), r.n))
@@ -42,7 +46,7 @@ def test_no_silent_vertical_cut_or_time_compression():
 
 def test_di_adapts_to_printer_margins_and_large_amplitude():
     r = signal_record()
-    assert len(page_plan(r, layout='di', imageable=(5., 5., 287., 200.))['rows']) == 6
+    assert len(page_plan(r, layout='di', imageable=(5., 5., 287., 200.))['rows']) == 3
     r.raw[750, 0] = -14000
     area = (12., 10., 273., 190.)
     plan = page_plan(r, gain=20, raw=True, layout='di', imageable=area)

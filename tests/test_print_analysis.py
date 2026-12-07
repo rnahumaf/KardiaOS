@@ -29,7 +29,12 @@ def test_one_sheet_has_patient_timestamp_and_all_supported_intervals_without_sco
     r=signal_record()
     r.meta.update(patient_name='Paciente Teste da Conceição', recorded_at='2025-03-04T14:27:01-03:00')
     a=automatic_analysis(r,infer=fake_infer);plan=page_plan(r,layout='di',analysis=a)
-    assert len(plan['rows'])==6 and plan['end']-plan['start']==pytest.approx(30)
+    assert len(plan['rows'])==3 and plan['end']-plan['start']==pytest.approx(30)
+    first, second, last = plan['rows']
+    assert [first['duration'], second['duration']] == pytest.approx([11.16]*2)
+    assert last['template_x'] + last['template_side'] == pytest.approx(plan['content_bounds'][2]-3)
+    assert last['data_x'] + last['grid_width'] == pytest.approx(last['template_x']-3)
+    assert last['duration'] * 25 < last['grid_width']
     text=PdfReader(io.BytesIO(pdf_bytes(r,layout='di',analysis=a))).pages[0].extract_text()
     assert 'Paciente: Paciente Teste da Conceição' in text
     assert 'Gravado em 04/03/2025 14:27:01' in text
@@ -56,11 +61,22 @@ def test_long_di_keeps_late_automatic_window_and_median_on_the_page():
     assert plan['end']-plan['start'] > 30 and plan['remaining_seconds'] > 0
     last = plan['rows'][-1]
     assert last['template'] == a['representative']['I'] and last['template_side'] >= 48
-    assert last['template_x'] + last['template_side'] <= plan['content_bounds'][2]
+    assert last['template_x'] + last['template_side'] == pytest.approx(plan['content_bounds'][2]-3)
     for row in plan['rows'][:-1]:
         assert not row['template']
         if row['top'] - row['h'] < last['template_bottom'] + last['template_side']:
-            assert row['data_x'] + row['duration']*50 < last['template_x']
+            assert row['data_x'] + row['grid_width'] < last['template_x']
+
+
+def test_short_di_uses_full_width_above_a_median_that_fits_its_own_row():
+    r = signal_record(seconds=14)
+    r.review_as_di = True
+    a = automatic_analysis(r)
+    plan = page_plan(r, speed=50, analysis=a)
+    first, second, last = plan['rows']
+    assert [first['duration'], second['duration']] == pytest.approx([274/50]*2)
+    assert last['template'] and last['h'] >= last['template_side']
+    assert last['duration'] == pytest.approx(13-2*274/50)
 
 def test_short_blocked_and_poor_quality_trace_only():
     r=signal_record(seconds=4);a=automatic_analysis(r,infer=fake_infer)

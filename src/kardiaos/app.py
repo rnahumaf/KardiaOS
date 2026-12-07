@@ -14,6 +14,7 @@ from .ble import Stream
 from .signal import FS, MV_PER_COUNT, FilterConfig, Processor, contact_ok, automatic_config
 from .recording import Recording, save_recording, load_recording
 from .paper import ECGPaper, Ruler, screen_geometry, screen_key
+from .timing_markers import BEAT_LABELS, marked_beats
 from .report import pdf_bytes
 from .contact import channel_available
 from .processing import EMPIRICAL,REFERENCED,DEFAULT_FILTERS,set_profile,profile_id,profile_label
@@ -229,6 +230,16 @@ class Window(QMainWindow):
         self.lead_title = label("AGUARDANDO CONTATOS", "section")
         chart_top.addWidget(self.lead_title)
         chart_top.addStretch()
+        self.circle_beats = QCheckBox("Circular batimentos alterados")
+        self.circle_beats.setToolTip("Marca o QRS de cada batimento identificado. Círculo contínuo para prematuro e tracejado para morfologia distinta.")
+        chart_top.addWidget(self.circle_beats)
+        self.beat_selector = QComboBox()
+        self.beat_selector.setAccessibleName("Localizar batimento no traçado")
+        self.beat_selector.setPlaceholderText("Localizar batimento")
+        self.beat_selector.setToolTip("Ir ao batimento. A ordem é contada no trecho analisado e o tempo desde o início da captura.")
+        self.beat_selector.activated.connect(self.locate_beat)
+        self.beat_selector.hide()
+        chart_top.addWidget(self.beat_selector)
         self.scale_label = label("25 mm/s  ·  10 mm/mV*", "muted")
         chart_top.addWidget(self.scale_label)
         chart_column.addLayout(chart_top)
@@ -351,6 +362,9 @@ class Window(QMainWindow):
         self.auto.blockSignals(True);self.auto.setChecked(self.settings.value('filters/auto',False,type=bool));self.auto.blockSignals(False)
         self.duration.setValue(int(self.settings.value('capture/duration',30)))
         self.raw_check.setChecked(self.settings.value('display/raw',False,type=bool))
+        self.circle_beats.setChecked(self.settings.value('display/circle_beats',True,type=bool))
+        self.paper.circle_beats = self.circle_beats.isChecked()
+        self.circle_beats.toggled.connect(self.toggle_beat_circles)
         self._preferences_ready=True
         self.profile_combo.currentIndexChanged.connect(self.profile_changed)
         self.autorun.toggled.connect(self.autorun_changed)
@@ -820,12 +834,38 @@ class Window(QMainWindow):
         self.qtc_unavailable.setVisible(bool(reason))
         window=(result or {}).get('report_window')
         self.measure_panel.setToolTip(f"Trecho do laudo: {window['offset_seconds']:g}–{window['offset_seconds']+window['duration_seconds']:g} s." if window else '')
+        self.beat_selector.clear()
+        r = self.recording
+        if r is not None and result and result.get('source_key') == analysis_key(r):
+            for beat in marked_beats(result):
+                if 0 <= beat.sample < r.n:
+                    seconds = f"{r.times[beat.sample]-r.meta['start']:.2f}".replace('.', ',')
+                    order = f'{beat.ordinal}º · ' if beat.ordinal is not None else ''
+                    self.beat_selector.addItem(f'{order}{seconds} s · {BEAT_LABELS[beat.kind]}', beat.sample)
+        self.beat_selector.setCurrentIndex(-1)
+        self.beat_selector.setVisible(self.circle_beats.isChecked() and self.beat_selector.count() > 0)
+
+    def toggle_beat_circles(self, checked):
+        self.paper.circle_beats = checked
+        self.beat_selector.setVisible(checked and self.beat_selector.count() > 0)
+        self.paper.update()
+        self.save_preferences()
+
+    def locate_beat(self, index):
+        sample = self.beat_selector.itemData(index)
+        if sample is None or not self.paper.current_analysis():
+            return
+        self.replaying = False
+        self.play_button.setText("Reproduzir")
+        self.paper.center_sample(sample)
+        self.tick()
 
     def save_preferences(self,*_):
         if not self._preferences_ready or self.demo:return
         for key,value in [('research/profile',self.profile_combo.currentData()),('research/autorun',self.autorun.isChecked()),
             ('filters/auto',self.auto.isChecked()),('filters/baseline',self.base.currentData()),('display/lowpass',self.smooth.currentData()),('filters/notch',self.notch.currentData()),
-            ('display/speed',self.speed.currentData()),('display/gain',self.gain.currentData()),('display/raw',self.raw_check.isChecked()),('capture/duration',self.duration.value())]:self.settings.setValue(key,value)
+            ('display/speed',self.speed.currentData()),('display/gain',self.gain.currentData()),('display/raw',self.raw_check.isChecked()),
+            ('display/circle_beats',self.circle_beats.isChecked()),('capture/duration',self.duration.value())]:self.settings.setValue(key,value)
 
     def profile_changed(self,*_):
         self.save_preferences()
@@ -929,7 +969,7 @@ class Window(QMainWindow):
             analysis = automatic_analysis(self.recording)
             cache_analysis(self.recording, analysis)
         return pdf_bytes(self.recording, self.speed.currentData(), self.gain.currentData(),
-                         self.raw_check.isChecked(), analysis=analysis)
+                         self.raw_check.isChecked(), analysis=analysis, circle_beats=self.circle_beats.isChecked())
 
     def export_pdf(self):
         filename,_=QFileDialog.getSaveFileName(self,'Exportar PDF','ecg.pdf','PDF (*.pdf)')
@@ -944,7 +984,8 @@ class Window(QMainWindow):
         from .preview import PrintPreview
         try:
             preview = PrintPreview(self.recording, self.speed.currentData(),
-                                   self.gain.currentData(), self.raw_check.isChecked(), self)
+                                   self.gain.currentData(), self.raw_check.isChecked(), self,
+                                   circle_beats=self.circle_beats.isChecked())
             preview.exec()
         except Exception as exc:
             QMessageBox.warning(self, "Falha na prévia", str(exc))

@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt,QRectF,QPointF
 from PySide6.QtGui import QPainter,QPainterPath,QPen,QColor,QFont
 from PySide6.QtWidgets import QWidget
 from .signal import LEADS
+from .timing_markers import BEAT_INK, beat_outlines, marked_beats, p_intervals
 PAPER=QColor('#fffcf1');MINOR=QColor('#eedfcb');MAJOR=QColor('#cfb89e');INK=QColor('#153f43')
 
 
@@ -28,7 +29,7 @@ class ECGPaper(QWidget):
         super().__init__();self.setMinimumSize(640,500)
         self.recording=None;self.cursor=0.;self.ppmx=self.ppmy=4.;self.speed=25.;self.gain=10.;self.raw_mode=False
         self.overlay='Pronto para uma nova captura';self.overlay_detail='Toque os dois eletrodos superiores e apoie o inferior na perna esquerda.'
-        self.analysis=None;self.display_config=None;self._grid_cache={};self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.analysis=None;self.display_config=None;self.circle_beats=True;self._grid_cache={};self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
 
     def display_values(self, first, last):
         from .review_signal import waveform_values
@@ -42,6 +43,24 @@ class ECGPaper(QWidget):
 
     def current_templates(self):
         return self.current_analysis().get('representative',{})
+
+    def trace_layout(self, templates):
+        side = max(24., .96*self.speed)
+        for template in templates.values():
+            values = template['raw_values_mv' if self.raw_mode else 'values_mv']
+            side = max(side, float(np.ptp(values))*self.gain+4)
+        data_x = 12. + max(9., 4+.2*self.speed)*self.ppmx
+        end_x = self.width() - 12. - ((side+3)*self.ppmx if templates else 0.)
+        duration = max(.5, (end_x-data_x)/(self.speed*self.ppmx))
+        return side, data_x, end_x, duration
+
+    def center_sample(self, sample):
+        r = self.recording
+        if r is None or not 0 <= sample < r.n:
+            return
+        duration = self.trace_layout(self.current_templates())[-1]
+        self.cursor = min(r.last_time, max(r.meta['start']+duration, r.times[sample]+duration/2))
+        self.update()
 
     def update(self,*args):
         r=self.recording;mode=r.mode_at(self.cursor) if r is not None and r.n else 1
@@ -62,15 +81,14 @@ class ECGPaper(QWidget):
         p=QPainter(self);p.fillRect(self.rect(),PAPER);r=self.recording
         visible=r is not None and r.n and r.meta.get('start') is not None
         mode=r.mode_at(self.cursor) if visible else 1;displayed=range(6) if mode==6 else (0,);analysis=self.current_analysis();templates=analysis.get('representative',{})
-        margin=12.;rh=(self.height()-24)/len(displayed);side=max(24.,.96*self.speed)
-        for v in templates.values():
-            array=np.asarray(v['raw_values_mv' if self.raw_mode else 'values_mv']);side=max(side,float(np.ptp(array))*self.gain+4)
-        boxw=side*self.ppmx;boxh=side*self.ppmy;gap=3*self.ppmx;gutter=max(9.,4+.2*self.speed)*self.ppmx
-        reserve=(boxw+gap) if templates else 0.;datax=margin+gutter;endx=self.width()-margin-reserve
-        duration=max(.5,(endx-datax)/(self.speed*self.ppmx));start=float(r.meta['start']) if visible else 0.
+        margin=12.;rh=(self.height()-24)/len(displayed)
+        side,datax,endx,duration=self.trace_layout(templates)
+        boxw=side*self.ppmx;boxh=side*self.ppmy;gap=3*self.ppmx
+        start=float(r.meta['start']) if visible else 0.
         right=max(start+duration,self.cursor);left=right-duration
         times=r.times[:r.n] if visible else np.empty(0);first=int(np.searchsorted(times,max(start,left)));last=int(np.searchsorted(times,min(self.cursor,right),side='right'));last=max(first,last)
         values=self.display_values(first,last) if visible else None
+        beats=marked_beats(analysis) if self.circle_beats else []
         continuous=np.r_[False,np.isclose(np.diff(times[first:last]),1/300,atol=1e-6,rtol=0)]
         def grid(rect):
             key=(rect.width(),rect.height(),self.ppmx,self.ppmy)
@@ -98,8 +116,13 @@ class ECGPaper(QWidget):
             for x,y in [(1,0),(1,-self.gain),(1+.2*self.speed,-self.gain),(1+.2*self.speed,0),(2+.2*self.speed,0)]:pulse.lineTo(margin+x*self.ppmx,baseline+y*self.ppmy)
             p.drawPath(pulse)
             path=trace_path(times[first:last],arr,left,datax,baseline,self.speed*self.ppmx,self.gain*self.ppmy,continuous)
-            p.save();p.setClipRect(rect);p.drawPath(path);p.restore()
-            from .timing_markers import p_intervals
+            p.save();p.setClipRect(rect);p.drawPath(path)
+            for beat,timestamp,mid_mv,rx,ry in beat_outlines(beats,first,times[first:last],arr,self.speed,self.gain):
+                style = Qt.PenStyle.SolidLine if beat.kind == 'premature' else Qt.PenStyle.DashLine
+                p.setPen(QPen(QColor(BEAT_INK),max(1.4,.32*self.ppmy),style))
+                point = QPointF(datax+(timestamp-left)*self.speed*self.ppmx,baseline-mid_mv*self.gain*self.ppmy)
+                p.drawEllipse(point,rx*self.ppmx,ry*self.ppmy)
+            p.restore()
             p.save();p.setClipRect(rect);p.setPen(QPen(QColor('#8c6e39'),.9));p.setFont(QFont('Segoe UI',7))
             for mark in p_intervals(analysis,['I','II','III','aVR','aVL','aVF'][ch],first,last):
                 for k in (mark['on'],mark['off']):

@@ -13,6 +13,7 @@ from .measurement_quality import alerts
 from .landmark_review import origin_label
 from .processing import profile_label,empirical
 from .analysis_presentation import conclusion_details
+from .timing_markers import marked_beats, beat_outlines, p_intervals, BEAT_INK
 
 DEFAULT_IMAGEABLE=(3.,3.,291.,204.)
 MIN_STRIP_HEIGHT = 24.  # mm
@@ -54,16 +55,18 @@ def _strip(times, values, lead, start, end, gain):
 
 def _di_edges(begin, end, window_end, count, narrow_rows, full_seconds, narrow_seconds):
     wide_rows = count - narrow_rows
-    capacity = wide_rows * full_seconds + narrow_rows * narrow_seconds
+    widths = [full_seconds] * wide_rows + [narrow_seconds] * narrow_rows
+    capacity = sum(widths)
     if capacity < 10 - 1e-7:
         return None
     span = min(end - begin, capacity)
     start = max(begin, min(window_end, end) - span)
-    narrow_duration = min(span / count, narrow_seconds)
-    wide_duration = (span - narrow_rows * narrow_duration) / wide_rows if wide_rows else 0.
-    durations = [wide_duration] * wide_rows + [narrow_duration] * narrow_rows
-    edges = start + np.r_[0., np.cumsum(durations)]
-    edges[-1] = min(end, start + span)
+    edges = [start]
+    finish = min(end, start + span)
+    for index, width in enumerate(widths[:-1], 1):
+        # When the median alone forces a wrap, leave at least 1 s on the next strip.
+        edges.append(min(edges[-1] + width, finish - (count - index)))
+    edges.append(finish)
     return edges
 
 
@@ -76,21 +79,32 @@ def _di_strips(times, values, begin, end, window_start, window_end, speed, gain,
         raise ValueError('A mediana excede a altura A4 nesta escala. Confira as margens e o ganho.')
 
     max_rows = math.floor((height + ROW_GAP) / (MIN_STRIP_HEIGHT + ROW_GAP))
-    # A large median can sit beside the last two strips at 50 mm/s.
-    beside_rows = math.ceil((template_side + ROW_GAP) / (MIN_STRIP_HEIGHT + ROW_GAP)) if template_side else 0
     # If an out-of-window amplitude cannot fit, the original 10 s may still be printable.
     for earliest, latest in ((begin, end), (window_start, min(window_end, end))):
-        for count in range(max_rows, 0, -1):
-            edges = _di_edges(earliest, latest, window_end, count, min(count, beside_rows),
-                              full_seconds, narrow_seconds)
-            if edges is None:
-                continue
-            rows = [_strip(times, values, 0, left, right, gain) for left, right in zip(edges, edges[1:])]
-            spare = height - sum(row['h'] for row in rows) - ROW_GAP * (count - 1)
-            if spare >= -1e-7:
-                for row in rows:
+        best, longest = None, 0.
+        for count in range(1, max_rows + 1):
+            # Reserve the median's width only on strips that its square reaches.
+            for beside in (range(1, count+1) if template_side else (0,)):
+                edges = _di_edges(earliest, latest, window_end, count, beside, full_seconds, narrow_seconds)
+                if edges is None:
+                    break
+                rows = [_strip(times, values, 0, left, right, gain) for left, right in zip(edges, edges[1:])]
+                spare = height - sum(row['h'] for row in rows) - ROW_GAP * (count - 1)
+                if spare < -1e-7:
+                    break
+                for index, row in enumerate(rows):
                     row['h'] += spare / count
-                return rows
+                    row['grid_width'] = (narrow_seconds if index >= count-beside else full_seconds) * speed
+                if beside and sum(row['h'] + ROW_GAP for row in rows[-beside:]) < template_side:
+                    continue
+                span = edges[-1] - edges[0]
+                if span >= latest - earliest - 1e-7:
+                    return rows
+                if span > longest:
+                    best, longest = rows, span
+                break
+        if best:
+            return best
     raise ValueError('A janela de 10 s não cabe na área imprimível nesta escala. Confira as margens ou reduza o ganho.')
 
 
@@ -138,13 +152,15 @@ def page_plan(recording,speed=25,gain=10,raw=False,offset=0,layout='auto',analys
     for row in rows:
         lead, start, finish = row['lead'], row['start'], row['end']
         template = row.get('template')
-        trace_width=row['duration']*speed;template_x=left+trace_width+TEMPLATE_GAP
-        if left+trace_width>right+1e-7 or template and template_x+side>right+1e-7:
+        trace_width=row['duration']*speed
+        grid_width=row.get('grid_width',trace_width)
+        template_x=right-side if selected=='di' else left+trace_width+TEMPLATE_GAP
+        if trace_width>grid_width+1e-7 or left+grid_width>right+1e-7 or template and template_x+side>right+1e-7:
             raise ValueError('10 s e o template não cabem nas margens nesta escala. Nenhum traçado foi comprimido.')
         height = row['h']
         baseline = top - height/2 - row['center_mm']
         title=LEADS[lead] if selected=='six' else f'DI | {start-begin:.3f}–{finish-begin:.3f} s'
-        row.update(x=x0, top=top, w=trace_width+gutter, baseline=baseline, data_x=left, title=title,
+        row.update(x=x0, top=top, w=grid_width+gutter, grid_width=grid_width, baseline=baseline, data_x=left, title=title,
                    template=template, template_x=template_x, template_side=side if template else 0.)
         if template:
             tl,th=_range(template['raw_values_mv' if raw else 'values_mv'],gain)
@@ -206,7 +222,7 @@ def measurement_line(analysis):
     return ' | '.join(parts)
 
 
-def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',analysis=None,imageable=DEFAULT_IMAGEABLE):
+def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',analysis=None,imageable=DEFAULT_IMAGEABLE,*,circle_beats=True):
     plan=page_plan(recording,speed,gain,raw,offset,layout,analysis,imageable)
     analysis=plan['analysis'];x0,y0,w,h=plan['imageable'];top=y0+h;right=x0+w
     stream=io.BytesIO();c=canvas.Canvas(stream,pagesize=landscape(A4),pageCompression=1)
@@ -242,9 +258,11 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
         scope += f' | {analyzed_span}'
     _text(c,scope,x0,top-21)
     times=recording.times[:recording.n];gaps=np.r_[False,~np.isclose(np.diff(times),1/300,atol=1e-6,rtol=0)]
+    beats = marked_beats(analysis) if circle_beats and plan['inferred'] else []
+    printed_kinds = set()
     for row in plan['rows']:
         left=row['data_x'];bottom=row['top']-row['h'];baseline=row['baseline']
-        _grid(c,left,bottom,row['duration']*speed,row['h'])
+        _grid(c,left,bottom,row['grid_width'],row['h'])
         c.setStrokeColor(HexColor('#153f43'));c.setLineWidth(.65)
         pulse=c.beginPath();pulse.moveTo((x0+.5)*mm,baseline*mm)
         for dx,dy in [(1,0),(1,gain),(1+.2*speed,gain),(1+.2*speed,0),(2+.2*speed,0)]:
@@ -260,7 +278,21 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
             else:path.moveTo(px,py)
             connected=True
         c.drawPath(path)
-        from .timing_markers import p_intervals
+        first, last = row['first'], row['last']
+        outlines = beat_outlines(beats, first, times[first:last], plan['values'][first:last,row['lead']], speed, gain)
+        if outlines:
+            c.saveState()
+            clip = c.beginPath()
+            clip.rect(left*mm, bottom*mm, row['grid_width']*mm, row['h']*mm)
+            c.clipPath(clip, stroke=0)
+            c.setStrokeColor(HexColor(BEAT_INK));c.setLineWidth(.9)
+            for beat, timestamp, mid_mv, rx, ry in outlines:
+                x = left + (timestamp-row['start'])*speed
+                y = baseline + mid_mv*gain
+                c.setDash([] if beat.kind == 'premature' else [2.4, 1.6])
+                c.ellipse((x-rx)*mm,(y-ry)*mm,(x+rx)*mm,(y+ry)*mm)
+                printed_kinds.add(beat.kind)
+            c.restoreState()
         for mark in p_intervals(analysis,['I','II','III','aVR','aVL','aVF'][row['lead']],row['first'],row['last']):
             c.setStrokeColor(HexColor('#8c6e39'));c.setLineWidth(.4)
             for k in (mark['on'],mark['off']):
@@ -302,4 +334,10 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
     _text(c,'Pesquisa exploratória | '+profile+' | A4 a 100% | medianas: QRS 0,5–80 Hz; P/T 0,5–30 Hz | gravação completa preservada',x0,y0+1,6.5)
     if plan['inferred']:
         _text(c,origin_label(analysis['measurements'])+' | FC, RR e classificação automáticos',right,y0+5,7,True,right=True)
+    legend = []
+    if 'premature' in printed_kinds: legend.append('Círculo contínuo: batimento prematuro')
+    if printed_kinds - {'premature'}: legend.append('Tracejado: morfologia distinta')
+    if legend: _text(c,' | '.join(legend),right,y0+14,7,right=True)
+    outside = sum(not plan['first'] <= beat.sample < plan['last'] for beat in beats)
+    if outside: _text(c,f'Fora do trecho impresso: {outside}. Consulte o seletor de batimentos na tela.',right,y0+10,7,right=True)
     c.showPage();c.save();return stream.getvalue()

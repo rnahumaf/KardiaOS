@@ -43,7 +43,7 @@ def test_print_scope_and_qt_gate_separate_leads():
         assert f"QT: {m['metrics']['qt']['value']:g} ms" in text
         assert 'QTcF:' in text and 'Fridericia' in text and 'intervalos globais' in text
         assert 'Fase zero' in text and 'PR prolongado; possível atraso de condução AV' in text
-        assert len(plan['rows'])==6
+        assert len(plan['rows']) == (3 if layout == 'di' else 6)
 
 def test_method_policy_and_version_invalidate_old_cache():
     r=signal_record();a=automatic_analysis(r,infer=fake_infer)

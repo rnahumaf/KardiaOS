@@ -1,4 +1,45 @@
-"""Actual accepted per-beat P endpoints, never projected onto a median template."""
+"""Annotations tied to original recording samples."""
+from typing import NamedTuple
+import numpy as np
+
+
+BEAT_INK = '#96451e'
+BEAT_LABELS = {'premature': 'Prematuro', 'qrs': 'QRS distinto', 'p': 'P distinta', 't': 'T distinta'}
+
+
+class MarkedBeat(NamedTuple):
+    sample: int
+    kind: str
+    ordinal: int | None
+
+
+def marked_beats(analysis):
+    if not analysis or analysis.get('status') != 'completed' or analysis.get('trace_only'):
+        return []
+    alignment = analysis.get('measurements', {}).get('alignment', {})
+    rhythm = alignment.get('rhythm', {})
+    numbers = {sample: index for index, sample in enumerate(rhythm.get('detected_peaks', []), 1)}
+    kinds = {item['sample']: item['wave'] for item in alignment.get('excluded', [])
+             if item.get('wave') in ('qrs', 'p', 't')}
+    for event in rhythm.get('premature', {}).get('events', []):
+        kinds[event['sample']] = 'premature'
+    return [MarkedBeat(sample, kinds[sample], numbers.get(sample)) for sample in sorted(kinds)]
+
+
+def beat_outlines(beats, first, times, values, speed, gain):
+    """Size each hollow marker in mm around the displayed QRS on this lead."""
+    outlines = []
+    for beat in beats:
+        index = beat.sample - first
+        if not 0 <= index < len(values) or not np.isfinite(values[index]):
+            continue
+        timestamp = times[index]
+        a, b = np.searchsorted(times, [timestamp-.10, timestamp+.10])
+        neighborhood = values[a:b]
+        finite = neighborhood[np.isfinite(neighborhood)]
+        low, high = finite.min(), finite.max()
+        outlines.append((beat, timestamp, (low+high)/2, max(2.5, .14*speed), max(2.5, (high-low)*gain/2 + 1.2)))
+    return outlines
 
 def p_intervals(analysis,lead,first,last):
     if not analysis or analysis.get('status')!='completed' or analysis.get('trace_only') or lead!=analysis.get('selected_lead'):return []

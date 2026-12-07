@@ -189,8 +189,8 @@ def check_automatic():
     reviewed = automatic_analysis(record)
     assert list(reviewed['representative']) == ['I'] and reviewed['source_key'] != result['source_key']
     di = page_plan(record, analysis=reviewed)
-    assert di['layout'] == 'di' and len(di['rows']) == 6
-    assert np.allclose([row['duration'] for row in di['rows']], 5.)
+    assert di['layout'] == 'di' and len(di['rows']) == 3
+    assert np.allclose([row['duration'] for row in di['rows']], [11.16, 11.16, 7.68])
     assert all(not row['template'] for row in di['rows'][:-1]) and di['rows'][-1]['template']
     assert not render_page(pdf_bytes(record, analysis=reviewed)).isNull()
     assert np.isnan(record.lead_values()[:, 1:]).all()
