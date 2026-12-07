@@ -8,6 +8,7 @@ from .median_landmarks import mad
 from .orientation import normal_signs
 from .morphology_rules import describe_wave
 from .signal import FS
+from .finding_review import effective_exclusions
 
 VERSION = 'limb-rules-10'
 GROUPS = [('I', 'aVL'), ('II', 'III', 'aVF')]
@@ -205,9 +206,14 @@ def classify(recording, measurement, representatives, *, feature_data=None, chec
     if pr is None:sinus_reasons.append('PR indisponível')
     if alignment.get('accepted_beats',0)<5:sinus_reasons.append('Menos de cinco batimentos aceitos')
     identified = {event['sample'] for event in events}
-    unexplained = sum(item['sample'] not in identified for item in alignment.get('excluded', []))
+    reviewed = [v for v in alignment.get('finding_review', {}).get('items', []) if v['decision']]
+    confirmed_shapes = {v['sample'] for v in reviewed if v['decision'] == 'confirmed' and v['kind'] != 'premature'}
+    characterized = identified | confirmed_shapes
+    unexplained = sum(item['sample'] not in characterized for item in effective_exclusions(alignment))
     if unexplained:
         sinus_reasons.append(f'{unexplained} batimento(s) de morfologia distinta ainda sem caracterização')
+    if confirmed_shapes:
+        sinus_reasons.append('Morfologia distinta confirmada na revisão, com origem do batimento indeterminada')
     sinus = not sinus_reasons if all(l in valid for l in needed) and pr is not None else None
     sinus_limitations = [] if orientation_ok else ['Ritmo avaliado assumindo a polaridade exibida, sem referência validada.']
     for row in rows:
@@ -246,7 +252,7 @@ def classify(recording, measurement, representatives, *, feature_data=None, chec
                 parts.append('RR irregular')
             summary = ', '.join(parts[:-1]) + ' e ' + parts[-1]
         else:
-            summary='Achados na análise automática; consulte os critérios.'
+            summary='Achados nos critérios avaliados após revisão manual.' if reviewed else 'Achados na análise automática; consulte os critérios.'
         status='partial' if missing else 'findings'
     elif pd is not None and qrs is None and {'pon', 'poff'}.issubset(measurement.get('global_fiducials', {})):
         summary = 'Onda P identificada na mediana' + (' de DI' if only_di else '') + '. Duração do QRS indeterminada.'
@@ -260,5 +266,8 @@ def classify(recording, measurement, representatives, *, feature_data=None, chec
             reason = 'Intervalos RR insuficientes para avaliar a regularidade.'
         else:
             reason = sinus_reasons[0].rstrip('.') + '.'
-        return dict(result, **inconclusive(reason))
+        conclusion = inconclusive(reason)
+        if reviewed:
+            conclusion['summary'] = 'Análise inconclusiva após revisão dos achados'
+        return dict(result, **conclusion)
     return dict(result, status=status, summary=summary)

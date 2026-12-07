@@ -16,6 +16,7 @@ from .signal import six_leads
 from .measurement_engine import empty
 from .rhythm_analysis import analyze_premature, p_association, similarity
 from .landmark_review import LABELS, review_state
+from .finding_review import load_review, apply_decisions
 from .review_window import MIN_ANALYSIS_SECONDS
 
 FS = 300
@@ -211,7 +212,12 @@ def analyze(recording, cancelled=lambda: False):
     pre, post = 105, 180
     native = r.raw[a:b, :channels].astype(float) * np.asarray(signs[:channels])
     peaks, align = shared_peaks(native)
-    absolute_peaks = (peaks + a).tolist()
+    original_peaks = (peaks + a).tolist()
+    finding_state, decisions = load_review(r, segment, original_peaks, VERSION)
+    artifacts = [sample-a for sample, item in decisions.items() if item['decision'] == 'artifact']
+    if artifacts:
+        peaks = peaks[~np.isin(peaks, artifacts)]
+    absolute_peaks = (peaks + a).tolist() if artifacts else original_peaks
     rr = np.diff(peaks) / FS
     rr_pairs = [list(pair) for pair in zip(absolute_peaks[:-1], absolute_peaks[1:])]
     raw = six_leads(native) if channels == 2 else native
@@ -228,6 +234,8 @@ def analyze(recording, cancelled=lambda: False):
     median_rr = float(np.median(rr)) if len(rr) else None
     rhythm = dict(detected_peaks=absolute_peaks, rr_seconds=rr.tolist(), rr_pairs=rr_pairs,
                   method='RR originais do trecho analisado, inclusive batimentos excluídos da mediana')
+    if artifacts:
+        rhythm.update(reviewed_peaks=True, method='RR entre os QRS após revisão de onda T ou artefato')
     audit = dict(version=VERSION, segment=segment, channels=names, detected_beats=len(absolute_peaks),
                  accepted_beats=len(accepted), excluded=excluded, incomplete=incomplete,
                  exclusions_scope='all_leads', maximum_shift_samples=12,
@@ -299,6 +307,7 @@ def analyze(recording, cancelled=lambda: False):
             metric['reason'] = 'Limites globais insuficientes nas medianas; curva preservada.'
     qt = metrics['qt']['value']; qtc = metrics['qtc_f']; qrs = metrics['qrs_duration']['value']
     rhythm['premature'] = analyze_premature(candidates, excluded, audit, qrs, pre, post, cancelled)
+    apply_decisions(audit, finding_state, decisions, original_peaks)
     qtc.update(method=METHOD, boundary_source='global_medians', formula='QTcF = QT(ms) / RR(s)^(1/3)')
     blockers = qtc_blockers(qt, qrs, rr)
     if not blockers:
@@ -327,7 +336,7 @@ def analyze(recording, cancelled=lambda: False):
         criterion='Início mais precoce e fim mais tardio sustentados pelas medianas das derivações disponíveis; estimativa exploratória, sem classificação diagnóstica.')]
     result['descriptions'] += [dict(id='morphology_exclusion', status='descriptive',
         text=f"{len(accepted)} batimentos na mediana; {len(excluded)} excluídos por morfologia; {len(incomplete)} sem janela completa.",
-        criterion='Exclusão simultânea nas derivações; RR e frequência preservam a sequência original.')]
+        criterion='Exclusão simultânea nas derivações. ' + rhythm['method'] + '.')]
     result['descriptions'] += [
         dict(id='bundle_branch',status='unavailable',text='Bloqueio de ramo específico: indisponível.',
              reason='Requer critérios morfológicos e derivações precordiais ausentes; duração QRS isolada não os substitui.') ]

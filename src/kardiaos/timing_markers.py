@@ -1,6 +1,7 @@
 """Annotations tied to original recording samples."""
 from typing import NamedTuple
 import numpy as np
+from .finding_review import effective_exclusions
 
 
 BEAT_INK = '#96451e'
@@ -19,7 +20,7 @@ def marked_beats(analysis):
     alignment = analysis.get('measurements', {}).get('alignment', {})
     rhythm = alignment.get('rhythm', {})
     numbers = {sample: index for index, sample in enumerate(rhythm.get('detected_peaks', []), 1)}
-    kinds = {item['sample']: item['wave'] for item in alignment.get('excluded', [])
+    kinds = {item['sample']: item['wave'] for item in effective_exclusions(alignment)
              if item.get('wave') in ('qrs', 'p', 't')}
     for event in rhythm.get('premature', {}).get('events', []):
         kinds[event['sample']] = 'premature'

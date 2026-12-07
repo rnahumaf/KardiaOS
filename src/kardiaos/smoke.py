@@ -147,6 +147,35 @@ def check_landmark_review(record, analysis):
     preview.close()
 
 
+def check_finding_review():
+    from PySide6.QtWidgets import QApplication
+    from .automatic_analysis import automatic_analysis
+    from .finding_editor import FindingEditor
+    from .finding_review import review_of, save_decisions
+    from .report import pdf_bytes
+    from .signal import FS
+    samples = synthetic_pairs(0, 16*FS)
+    times = np.arange(len(samples))/FS
+    extra = np.exp(-((times-7.52)/.032)**2)[:, None] * [-4600, 5000]
+    samples += extra.astype(np.int16) & -4
+    record = Recording(synthetic=True)
+    record.append(0, samples, True)
+    record.meta.update(start=1., end=record.last_time)
+    result = automatic_analysis(record)
+    item, = review_of(result)['items']
+    assert item['kind'] == 'premature' and abs(record.times[item['sample']]-7.52) < .01
+    editor = FindingEditor(record, result)
+    editor.show();QApplication.processEvents()
+    assert not editor.trace.grab().isNull() and editor.trace.focus_beat.sample == item['sample']
+    editor.artifact.trigger()
+    assert editor.apply.isEnabled() and save_decisions(record, result, editor.decisions)
+    editor.close()
+    updated = automatic_analysis(record)
+    assert item['sample'] not in updated['alignment']['rhythm']['detected_peaks']
+    assert not updated['alignment']['rhythm']['premature']['events']
+    assert not render_page(pdf_bytes(record, analysis=updated)).isNull()
+
+
 def check_automatic():
     from .automatic_analysis import automatic_analysis,cache_analysis
     from .analysis_dialog import AutomaticAnalysisDialog
@@ -199,9 +228,11 @@ def check_automatic():
     preview=OfflinePreview(record);assert preview.thread is None and preview.ready() and not preview.page_image.isNull();preview.close()
     assert not render_page(pdf_bytes(record,layout='di',analysis=result)).isNull();dialog.close()
     check_landmark_review(record, result)
+    check_finding_review()
     # The optional referenced profile still requires channel-specific evidence.
     set_profile(record,REFERENCED);record.meta['synthetic']=False
     normal=automatic_analysis(record);assert not normal['scenarios'] and normal['classification']
     assert normal['qt']['source']=='global_medians_only'
     assert not render_page(pdf_bytes(record,layout='di',analysis=normal)).isNull()
-    return dict(analysis_and_ui_seconds=round(elapsed,3), landmark_review_roundtrip=True, home_review_cursor_zoom=True)
+    return dict(analysis_and_ui_seconds=round(elapsed,3), landmark_review_roundtrip=True, home_review_cursor_zoom=True,
+                finding_review_applied=True)

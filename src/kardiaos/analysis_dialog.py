@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButto
 from .automatic_analysis import automatic_analysis,analysis_key,cache_analysis,cached_analysis
 from .measurement_quality import warning as quality_warning, detail as quality_detail
 from .analysis_presentation import conclusion_details, criterion_group
+from .finding_review import review_summary
 from .orientation import evidence_state
 from .timing_plot import TimingPlot
 from .evidence_view import EvidencePanel
@@ -279,7 +280,7 @@ class AutomaticAnalysisDialog(QDialog):
         self.clear_rule_tables()
         classification=result.get('classification',{})
         self.classification_summary.setText(classification.get('summary',result.get('reason') or 'Análise automática inconclusiva'))
-        context = '\n'.join(filter(None, conclusion_details(result)))
+        context = '\n'.join(filter(None, (*conclusion_details(result), review_summary(result))))
         self.conclusion_context.setText(context)
         self.conclusion_context.setVisible(bool(context))
         findings=classification.get('findings',[])
@@ -312,7 +313,7 @@ class AutomaticAnalysisDialog(QDialog):
             elif item.get('possible_morphology_leads') and item['status']!='detected':prefix='Possível: '
             detail=item['reason'] or item['criterion']
             if item['id'] == 'irregular' and classification.get('rr_cv') is not None:
-                detail = f"CV dos RR originais: {classification['rr_cv']*100:.1f}%. " + detail
+                detail = f"CV dos RR: {classification['rr_cv']*100:.1f}%. " + detail
             if item.get('interpretation'):detail=item['interpretation']+' '+detail
             if item.get('leads'):detail+=' Derivações: '+', '.join(item['leads'])+'.'
             if item.get('amplitude_estimated'):detail+=' Amplitude estimada.'

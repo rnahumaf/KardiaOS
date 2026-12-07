@@ -15,6 +15,7 @@ from .signal import FS, MV_PER_COUNT, FilterConfig, Processor, contact_ok, autom
 from .recording import Recording, save_recording, load_recording
 from .paper import ECGPaper, Ruler, screen_geometry, screen_key
 from .timing_markers import BEAT_LABELS, marked_beats
+from .finding_review import review_of, review_summary
 from .report import pdf_bytes
 from .contact import channel_available
 from .processing import EMPIRICAL,REFERENCED,DEFAULT_FILTERS,set_profile,profile_id,profile_label
@@ -117,7 +118,7 @@ class Window(QMainWindow):
         self.settings = settings if settings is not None else QSettings("KardiaOS", "KardiaOS")
         self._preferences_ready=False
         self._analysis_thread=None;self._analysis_pending=False;self._closing_analysis=False
-        self._requested_landmarks = None
+        self._requested_review = None
         self._analysis_timer=QTimer(self);self._analysis_timer.setSingleShot(True);self._analysis_timer.setInterval(400);self._analysis_timer.timeout.connect(self.start_background_analysis)
         self.recording = None
         self.stream = None
@@ -186,7 +187,7 @@ class Window(QMainWindow):
         self.open_button = QPushButton("Abrir captura")
         self.open_button.clicked.connect(self.open_recording)
         self.save_button = QPushButton("Salvar bruto")
-        self.save_button.setToolTip("Salva as amostras originais, os dados da captura e a revisão dos marcos.")
+        self.save_button.setToolTip("Salva as amostras originais, os dados da captura e as revisões de marcos e achados.")
         self.save_button.clicked.connect(self.save)
         self.pdf_button = QPushButton("Exportar PDF")
         self.pdf_button.clicked.connect(self.export_pdf)
@@ -219,6 +220,10 @@ class Window(QMainWindow):
         context_row.addWidget(label('Sexo de referência','muted'));self.sex=QComboBox()
         for text,value in [('Não informado',None),('Masculino','male'),('Feminino','female')]:self.sex.addItem(text,value)
         context_row.addWidget(self.sex)
+        self.finding_button = QPushButton('Revisar achados…')
+        self.finding_button.setToolTip('Ver cada marcação no traçado e confirmar ou descartar o diagnóstico proposto.')
+        self.finding_button.clicked.connect(lambda: self.request_review('findings'))
+        context_row.addWidget(self.finding_button)
         self.research_button=QPushButton('Detalhes da análise');self.research_button.clicked.connect(self.open_research);context_row.addWidget(self.research_button)
         panel.addLayout(context_row);outer.addWidget(self.measure_panel)
         self.age.valueChanged.connect(self.clinical_context_changed);self.sex.currentIndexChanged.connect(self.clinical_context_changed)
@@ -332,7 +337,7 @@ class Window(QMainWindow):
         measure_heading.addStretch()
         self.landmark_button = QPushButton('Revisar marcos…')
         self.landmark_button.setToolTip('Ajustar o início e o fim de P, QRS e T na mediana da captura.')
-        self.landmark_button.clicked.connect(self.open_landmark_review)
+        self.landmark_button.clicked.connect(lambda: self.request_review('landmarks'))
         measure_heading.addWidget(self.landmark_button)
         right_column.addLayout(measure_heading)
         self.measure_table=QTableWidget(6,2);self.measure_table.setAccessibleName('Medidas do ECG')
@@ -666,7 +671,9 @@ class Window(QMainWindow):
         self.open_button.setEnabled(not self.live)
         self.save_button.setEnabled(have and not self.live)
         self.research_button.setEnabled(stable and not self.live)
-        self.landmark_button.setEnabled(bool(stable and not self.live and self._requested_landmarks is None))
+        can_open_editor = bool(stable and not self.live and self._requested_review is None)
+        self.landmark_button.setEnabled(can_open_editor)
+        self.finding_button.setEnabled(can_open_editor)
         self.age.setEnabled(not self.live);self.sex.setEnabled(not self.live)
         self.patient_name.setEnabled(self.recording is not None)
         self.pdf_button.setEnabled(stable and not self.live)
@@ -792,7 +799,7 @@ class Window(QMainWindow):
 
     def refresh_measure_panel(self,result=None):
         if result is None:
-            self._requested_landmarks = None
+            self._requested_review = None
             self.update_buttons()
         classification=(result or {}).get('classification',{})
         self.analysis_summary.setText(classification.get('summary') or (result or {}).get('reason') or ('Análise automática indisponível; consulte os detalhes.' if result else 'Análise automática · aguardando captura'))
@@ -800,7 +807,7 @@ class Window(QMainWindow):
         if review.get('origin') == 'manual':
             self.analysis_summary.setText(self.analysis_summary.text()+' · Marcos revisados manualmente')
         from .analysis_presentation import conclusion_details, pending_messages
-        context = '\n'.join(filter(None, conclusion_details(result or {})))
+        context = '\n'.join(filter(None, (*conclusion_details(result or {}), review_summary(result))))
         self.analysis_context.setText(context)
         self.analysis_context.setVisible(bool(context))
         findings = []
@@ -876,7 +883,7 @@ class Window(QMainWindow):
         self.save_preferences()
         if not self.autorun.isChecked():
             self._analysis_timer.stop();self._analysis_pending=False
-            self._requested_landmarks = None
+            self._requested_review = None
             self.update_buttons()
             if self._analysis_thread is not None and self._analysis_thread.isRunning():self._analysis_thread.requestInterruption()
         else:self.schedule_analysis()
@@ -909,12 +916,13 @@ class Window(QMainWindow):
             self.raw_check.setToolTip('Revisão: filtros de fase zero.\nAo vivo: filtros causais e buffer de 60 ms.')
         elif result.get('status')=='cancelled':self.analysis_summary.setText('Análise interrompida.')
         else:self.analysis_summary.setText(result.get('reason','Processamento alterado; reavaliando o registro.'))
-        if self._requested_landmarks is not None and self._requested_landmarks == result.get('source_key'):
+        if self._requested_review is not None and self._requested_review[0] == result.get('source_key'):
             if result.get('status') == 'cancelled' and self._analysis_pending:
                 return
-            self._requested_landmarks = None
+            _, kind = self._requested_review
+            self._requested_review = None
             self.update_buttons()
-            QTimer.singleShot(0, self, lambda: self.show_landmark_review(record, result))
+            QTimer.singleShot(0, self, lambda: self.show_review(record, result, kind))
 
     def background_finished(self):
         if self._closing_analysis:self.close()
@@ -926,37 +934,46 @@ class Window(QMainWindow):
         from .analysis_dialog import AutomaticAnalysisDialog
         AutomaticAnalysisDialog(self.recording, self).exec()
 
-    def open_landmark_review(self):
+    def request_review(self, kind):
         record = self.recording
-        if self.live or record is None or record.meta.get('start') is None or self._requested_landmarks is not None:
+        if self.live or record is None or record.meta.get('start') is None or self._requested_review is not None:
             return
         result = cached_analysis(record)
         if result is not None:
-            self.show_landmark_review(record, result)
+            self.show_review(record, result, kind)
             return
         # Reuse any in-flight analysis of this capture, including a manual request with autorun off.
-        self._requested_landmarks = analysis_key(record)
+        key = analysis_key(record)
+        self._requested_review = (key, kind)
         self.update_buttons()
         self._analysis_timer.stop()
         job = self._analysis_thread
-        if job and job.isRunning() and job.request_key == self._requested_landmarks and not job.isInterruptionRequested():
+        if job and job.isRunning() and job.request_key == key and not job.isInterruptionRequested():
             return
         self.start_background_analysis()
 
-    def show_landmark_review(self, record, result):
+    def show_review(self, record, result, kind):
         if (self._closing_analysis or not self.isVisible() or self.live or record is not self.recording
                 or result.get('source_key') != analysis_key(record)):
             return
-        if (result.get('status') != 'completed' or not result.get('representative')
-                or not result.get('measurements', {}).get('landmark_review')):
-            self.statusBar().showMessage(result.get('reason') or 'A captura não forneceu uma mediana para revisar.', 8000)
-            return
-        from .landmark_editor import review_landmarks
+        if kind == 'findings':
+            if result.get('status') != 'completed' or not review_of(result).get('items'):
+                self.statusBar().showMessage(result.get('reason') or 'Nenhum achado circulado para revisar nesta captura.', 8000)
+                return
+            from .finding_editor import review_findings as edit
+            title = 'Revisão dos achados'
+        else:
+            if (result.get('status') != 'completed' or not result.get('representative')
+                    or not result.get('measurements', {}).get('landmark_review')):
+                self.statusBar().showMessage(result.get('reason') or 'A captura não forneceu uma mediana para revisar.', 8000)
+                return
+            from .landmark_editor import review_landmarks as edit
+            title = 'Revisão dos marcos'
         try:
-            if not review_landmarks(record, result, self, self.paper):
+            if not edit(record, result, self, self.paper):
                 return
         except ValueError as exc:
-            QMessageBox.warning(self, 'Revisão dos marcos', str(exc))
+            QMessageBox.warning(self, title, str(exc))
         else:
             self.dirty = True
             self.statusBar().showMessage('Revisão aplicada. Use Salvar bruto para gravá-la na captura.', 8000)
@@ -1040,8 +1057,8 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         self._analysis_timer.stop()
-        if self._requested_landmarks is not None:
-            self._requested_landmarks = None
+        if self._requested_review is not None:
+            self._requested_review = None
             self.update_buttons()
         if not self.live and self._analysis_thread is not None and self._analysis_thread.isRunning():
             self._closing_analysis=True;self._analysis_thread.requestInterruption();event.ignore();return

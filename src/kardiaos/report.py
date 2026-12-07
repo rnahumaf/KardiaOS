@@ -14,6 +14,7 @@ from .landmark_review import origin_label
 from .processing import profile_label,empirical
 from .analysis_presentation import conclusion_details
 from .timing_markers import marked_beats, beat_outlines, p_intervals, BEAT_INK
+from .finding_review import review_summary
 
 DEFAULT_IMAGEABLE=(3.,3.,291.,204.)
 MIN_STRIP_HEIGHT = 24.  # mm
@@ -233,15 +234,17 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
     _text(c,f'{speed:g} mm/s | {gain:g} mm/mV estimados | 300 Hz nominais',right,top-5,right=True)
     cfg=recording.config
     filters='Bruto' if raw else f'Fase zero | {cfg.baseline:g}–{cfg.lowpass:g} Hz | rede {cfg.notch or "desligada"}'
-    _text(c,filters,right,top-11,right=True)
+    reviewed = review_summary(analysis)
+    info_y, time_y, scope_y = (top-9, top-13, top-17) if reviewed else (top-11, top-17, top-21)
+    _text(c,filters,right,info_y,right=True)
     if recording.patient_name:
         name = ' '.join(recording.patient_name.split())
         name_width = w - c.stringWidth(filters, 'Helvetica', 8)/mm - 5
-        _text(c,f'Paciente: {name}',x0,top-11,10,True,max_width=name_width)
+        _text(c,f'Paciente: {name}',x0,info_y,10,True,max_width=name_width)
     timestamp = recording.recorded_time_text
-    _text(c,f'Gravado em {timestamp}' if timestamp else 'Data e hora da gravação indisponíveis',x0,top-17)
+    _text(c,f'Gravado em {timestamp}' if timestamp else 'Data e hora da gravação indisponíveis',x0,time_y)
     metrics = measurement_line(analysis) if plan['inferred'] else 'Somente traçado'
-    _text(c,metrics,right,top-17,right=True)
+    _text(c,metrics,right,time_y,right=True)
     window = plan['report_window']
     window_start = window['offset_seconds']
     window_label = f'Janela automática {window_start:.3f}–{window_start + window["duration_seconds"]:.3f} s'
@@ -256,7 +259,9 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
     scope += f' | gravação {plan["recording_end"]-plan["begin"]:.3f} s'
     if plan['inferred'] and analyzed_span:
         scope += f' | {analyzed_span}'
-    _text(c,scope,x0,top-21)
+    _text(c,scope,x0,scope_y)
+    if reviewed:
+        _text(c,reviewed,x0,top-21,7.5,True)
     times=recording.times[:recording.n];gaps=np.r_[False,~np.isclose(np.diff(times),1/300,atol=1e-6,rtol=0)]
     beats = marked_beats(analysis) if circle_beats and plan['inferred'] else []
     printed_kinds = set()
@@ -333,7 +338,8 @@ def pdf_bytes(recording,speed=25.,gain=10.,raw=False,offset=0.,layout='auto',ana
         _text(c,'* Estabilidade técnica limitada em algumas medidas; motivos e faixas nos detalhes da análise.',x0,y0+21,6.5)
     _text(c,'Pesquisa exploratória | '+profile+' | A4 a 100% | medianas: QRS 0,5–80 Hz; P/T 0,5–30 Hz | gravação completa preservada',x0,y0+1,6.5)
     if plan['inferred']:
-        _text(c,origin_label(analysis['measurements'])+' | FC, RR e classificação automáticos',right,y0+5,7,True,right=True)
+        origin = 'Achados com revisão manual' if reviewed else 'FC, RR e classificação automáticos'
+        _text(c,origin_label(analysis['measurements'])+' | '+origin,right,y0+5,7,True,right=True)
     legend = []
     if 'premature' in printed_kinds: legend.append('Círculo contínuo: batimento prematuro')
     if printed_kinds - {'premature'}: legend.append('Tracejado: morfologia distinta')

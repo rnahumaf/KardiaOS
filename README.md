@@ -51,6 +51,13 @@ O modo de demonstração é explicitamente sintético. Nunca se mistura a uma se
   batimento**, escolha o evento pela ordem no trecho analisado ou pelo tempo desde
   o início da gravação. A opção também vale para o PDF e pode ser alterada na
   prévia de impressão.
+- Em **Revisar achados…**, a janela mostra cada marcação no traçado, com o tempo
+  e o diagnóstico proposto. **Confirmar achado** mantém a proposta no laudo.
+  Em **Descartar…**, escolha se o ponto é um QRS real ou uma onda T ou artefato.
+  No segundo caso, o programa retira a falsa detecção da sequência de QRS e
+  recalcula os intervalos RR, a frequência cardíaca e as conclusões dependentes.
+  **Aplicar ao laudo** atualiza a tela e a impressão. **Salvar bruto** grava as
+  decisões no arquivo `.kardia`. Para alterar uma decisão, reabra a revisão.
 - **A amplitude não foi calibrada.** O perfil padrão usa `1,5 × fator base` em
   mV estimados, sem inversão. É uma convenção operacional de pesquisa; não promove
   evidência de amplitude ou polaridade. O perfil Referência por canal continua
@@ -96,7 +103,7 @@ originais. Salvar novamente grava a versão 2, sem alterar os valores recebidos.
 
 Capturas pessoais e relatórios não devem entrar no Git. Os testes usam dados sintéticos.
 
-## Análise local e revisão dos marcos (0.19.0 exploratória)
+## Análise local e revisão dos marcos (0.20.0 exploratória)
 
 O aplicativo seleciona o maior trecho contínuo com qualidade suficiente e pelo
 menos 10 s simultâneos em seis derivações. Quando só DI atinge esse mínimo, a

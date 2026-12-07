@@ -31,7 +31,7 @@ def evidence_data(recording,result,key,subset=-1):
         median = float(np.median(rr)) if len(rr) else None
         highlights = (abs(rr-median)/median > .15 if key == 'irregular' and median
                       and row.get('status') == 'detected' else np.zeros(len(rr), dtype=bool))
-        return dict(base, traces=[], metrics=metrics, origin='Sequência original',
+        return dict(base, traces=[], metrics=metrics, origin='Sequência de QRS revisada' if rhythm.get('reviewed_peaks') else 'Sequência original',
                     rr_median=median, rr_highlights=highlights)
     if subset>=0:
         replica=quality['replicates'][subset]
@@ -460,7 +460,8 @@ class EvidencePlot(QWidget):
         p.restore()
         for sec in np.linspace(start,end,6):
             p.setPen(QColor('#61776c'));p.drawText(QRectF(xx(sec)-20,234,40,20),Qt.AlignmentFlag.AlignCenter,f'{sec:g}')
-        p.setPen(QColor('#345848'));p.drawText(62,20,'DI · trecho de 10 s · batimentos originais, inclusive excluídos da mediana')
+        sequence = 'QRS após revisão dos achados' if rhythm.get('reviewed_peaks') else 'batimentos originais, inclusive excluídos da mediana'
+        p.setPen(QColor('#345848'));p.drawText(62,20,'DI · trecho de 10 s · '+sequence)
         area2=QRectF(62,290,self.width()-88,160);levels=(med,1.) if key=='brady' else (med,.6) if key=='tachy' else (med*.85,med,med*1.15)
         xx=lambda t:area2.left()+t/duration*area2.width();rlo=min(float(rr.min()),min(levels));rhi=max(float(rr.max()),max(levels));rspan=max(rhi-rlo,.1)
         ry=lambda v:area2.bottom()-(v-rlo+rspan*.1)/(rspan*1.2)*area2.height()

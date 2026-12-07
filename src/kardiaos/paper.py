@@ -30,6 +30,8 @@ class ECGPaper(QWidget):
         self.recording=None;self.cursor=0.;self.ppmx=self.ppmy=4.;self.speed=25.;self.gain=10.;self.raw_mode=False
         self.overlay='Pronto para uma nova captura';self.overlay_detail='Toque os dois eletrodos superiores e apoie o inferior na perna esquerda.'
         self.analysis=None;self.display_config=None;self.circle_beats=True;self._grid_cache={};self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.focus_beat = None
+        self.focus_lead = 0
 
     def display_values(self, first, last):
         from .review_signal import waveform_values
@@ -62,25 +64,35 @@ class ECGPaper(QWidget):
         self.cursor = min(r.last_time, max(r.meta['start']+duration, r.times[sample]+duration/2))
         self.update()
 
+    def displayed_channels(self, mode):
+        if self.focus_beat is not None:
+            return (self.focus_lead,)
+        return range(6) if mode == 6 else (0,)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.focus_beat is not None:
+            self.center_sample(self.focus_beat.sample)
+
     def update(self,*args):
         r=self.recording;mode=r.mode_at(self.cursor) if r is not None and r.n else 1
-        rows=6 if mode==6 else 1
+        channels=self.displayed_channels(mode)
         # Vertical scrolling preserves the scale, even with a large amplitude envelope.
         height=30.*self.ppmy
         if r is not None and r.n and r.meta.get('start') is not None:
             a=max(0,int(np.searchsorted(r.times[:r.n],self.cursor-15)));b=int(np.searchsorted(r.times[:r.n],self.cursor,side='right'))
             values=self.display_values(a,b)
-            for ch in range(6 if mode==6 else 1):
+            for ch in channels:
                 v=values[:,ch];v=v[np.isfinite(v)]
                 if len(v):height=max(height,(max(self.gain,float(v.max())*self.gain)-min(0.,float(v.min())*self.gain)+7)*self.ppmy)
-        minimum=max(500,int(rows*(height+10)+24))
+        minimum=max(180 if self.focus_beat is not None else 500,int(len(channels)*(height+10)+24))
         if self.minimumHeight()!=minimum:self.setMinimumHeight(minimum)
         return super().update(*args)
 
     def paintEvent(self,_):
         p=QPainter(self);p.fillRect(self.rect(),PAPER);r=self.recording
         visible=r is not None and r.n and r.meta.get('start') is not None
-        mode=r.mode_at(self.cursor) if visible else 1;displayed=range(6) if mode==6 else (0,);analysis=self.current_analysis();templates=analysis.get('representative',{})
+        mode=r.mode_at(self.cursor) if visible else 1;displayed=self.displayed_channels(mode);analysis=self.current_analysis();templates=analysis.get('representative',{})
         margin=12.;rh=(self.height()-24)/len(displayed)
         side,datax,endx,duration=self.trace_layout(templates)
         boxw=side*self.ppmx;boxh=side*self.ppmy;gap=3*self.ppmx
@@ -88,7 +100,7 @@ class ECGPaper(QWidget):
         right=max(start+duration,self.cursor);left=right-duration
         times=r.times[:r.n] if visible else np.empty(0);first=int(np.searchsorted(times,max(start,left)));last=int(np.searchsorted(times,min(self.cursor,right),side='right'));last=max(first,last)
         values=self.display_values(first,last) if visible else None
-        beats=marked_beats(analysis) if self.circle_beats else []
+        beats=[self.focus_beat] if self.focus_beat is not None else marked_beats(analysis) if self.circle_beats else []
         continuous=np.r_[False,np.isclose(np.diff(times[first:last]),1/300,atol=1e-6,rtol=0)]
         def grid(rect):
             key=(rect.width(),rect.height(),self.ppmx,self.ppmy)
